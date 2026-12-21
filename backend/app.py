@@ -7,10 +7,11 @@ blueprints, sets up strict CORS, rate limiting, security headers, and Socket.io.
 import os
 import re
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from config import Config
 from lib.mongodb import connect_mongodb
@@ -129,13 +130,35 @@ def _ensure_indexes():
     anomaly_idx()
 
 
+_init_lock = threading.Lock()
+_initialized = False
+
+
+def ensure_startup_initialized():
+    """Idempotently connect MongoDB and create indexes (runs under Gunicorn and dev server)."""
+    global _initialized
+    if _initialized:
+        return
+    with _init_lock:
+        if _initialized:
+            return
+        connect_mongodb()
+        _ensure_indexes()
+        _initialized = True
+
+
+@app.before_request
+def _init_on_first_request():
+    if request.path != "/health" and not app.config.get("TESTING"):
+        ensure_startup_initialized()
+
+
 # ── Initialize Socket.io ─────────────────────────────────────────────
 socketio.init_app(app)
 
 
 # ── Startup ──────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    connect_mongodb()
-    _ensure_indexes()
+    ensure_startup_initialized()
     print(f"Server is running on port {Config.PORT} (debug=False)")
     socketio.run(app, host="0.0.0.0", port=Config.PORT, debug=False)

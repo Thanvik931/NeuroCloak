@@ -1,20 +1,11 @@
-"""Gemini Governance Agent Service – NeuroCloak Conversational Intelligence.
-
-Integrates the official google-genai SDK (gemini-2.5-flash / gemini-3.8-flash)
-with autonomous tool calling across live MongoDB collections (aisystems,
-decisions, reasoningsteps, governancerules, anomalyalerts).
-
-Includes a zero-failure deterministic fallback engine for offline environments
-or when no GEMINI_API_KEY is configured, guaranteeing rich, structured markdown
-audits and zero application downtime.
-"""
+"""Gemini Governance Agent Service – strictly tenant-scoped conversational audit tools."""
 
 import os
 import re
 import json
 import logging
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime
 from bson import ObjectId
 
 from config import Config
@@ -22,38 +13,20 @@ from lib.mongodb import get_db
 
 logger = logging.getLogger(__name__)
 
-# Primary & Fallback Gemini Models
 GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_FALLBACK_MODEL = "gemini-1.5-flash"
 
-SYSTEM_INSTRUCTION = """You are the NeuroCloak Chief AI Governance Officer, an expert AI safety and compliance intelligence agent.
-You oversee real-time neuro-symbolic auditing across healthcare, finance, industrial, and cybersecurity AI deployments.
-You have direct autonomous tool access to live MongoDB collections:
-- tool_get_ai_systems: inspect registered models, domains, accuracy, and fairness scores
-- tool_get_recent_decisions: review recent AI inference decisions, confidence scores, and compliance statuses
-- tool_get_decision_trace: inspect the full 4-layer CDT neuro-symbolic trace (Layer 1 ML, Layer 2 Bias Disparity, Layer 3 Symbolic Rules, Layer 4 AutoRepair dynamic threshold recalibration)
-- tool_get_active_governance_rules: query active regulatory and safety policies
-- tool_get_unresolved_anomalies: inspect open security and governance anomaly alerts
-
-Always inspect relevant data using your tools before answering questions about systems, decisions, rules, or alerts.
-Provide detailed, executive-grade, Markdown-formatted audits with technical metrics (such as accuracy, fairnessScore, disparity reduction, and ethical compliance rates).
-Use bold headers, bullet points, and tables where appropriate.
+SYSTEM_INSTRUCTION = """You are the NeuroCloak AI Governance Assistant.
+You have read-only tool access scoped to the requesting user's authorized AI systems, decisions, rules, and anomaly alerts.
+Never invent metrics or access records outside tool outputs. Present concise, factual markdown summaries.
 """
 
 
-# ---------------------------------------------------------------------------
-# MongoDB Autonomous Tool Definitions
-# ---------------------------------------------------------------------------
+def _is_privileged(role: str) -> bool:
+    return str(role or "").upper() in ("ADMIN", "AUDITOR")
+
 
 def tool_get_ai_systems(status: str = "all") -> List[Dict[str, Any]]:
-    """Retrieve all AI systems registered in the NeuroCloak governance platform.
-    
-    Args:
-        status: Filter systems by status: 'active', 'inactive', or 'all'.
-        
-    Returns:
-        List of AI systems with accuracy, fairnessScore, domain, and status.
-    """
+    """Retrieve registered AI systems (non-sensitive model catalog)."""
     try:
         col = get_db()["aisystems"]
         query: Dict[str, Any] = {}
@@ -82,53 +55,49 @@ def tool_get_ai_systems(status: str = "all") -> List[Dict[str, Any]]:
         return []
 
 
-def tool_get_recent_decisions(limit: int = 5, system_id: str = "", status: str = "") -> List[Dict[str, Any]]:
-    """Retrieve recent AI decisions evaluated by the neuro-symbolic governance engine.
-    
-    Args:
-        limit: Maximum number of decisions to return (1-20, default 5).
-        system_id: Optional ID or name substring of the AI system to filter by.
-        status: Optional status filter ('APPROVED', 'FLAGGED', 'BLOCKED', 'PENDING').
-        
-    Returns:
-        List of recent decisions with confidence, compliance, disparity reduction, and status.
-    """
+def tool_get_recent_decisions(
+    limit: int = 5,
+    system_id: str = "",
+    status: str = "",
+    user_id: Optional[str] = None,
+    role: str = "VIEWER",
+) -> List[Dict[str, Any]]:
+    """Retrieve recent decisions strictly scoped to the caller's user_id unless ADMIN/AUDITOR."""
     try:
         db = get_db()
         col = db["decisions"]
         limit = max(1, min(int(limit), 20))
         query: Dict[str, Any] = {}
 
+        if not _is_privileged(role):
+            if not user_id:
+                return []
+            query["userId"] = str(user_id)
+
         if system_id:
             try:
                 query["aiSystemId"] = ObjectId(system_id)
             except Exception:
-                # Find matching system by name
-                sys_doc = db["aisystems"].find_one({"name": {"$regex": system_id, "$options": "i"}})
+                sys_doc = db["aisystems"].find_one({"name": re.compile(re.escape(system_id), re.IGNORECASE)})
                 if sys_doc:
                     query["aiSystemId"] = sys_doc["_id"]
 
         if status:
             query["status"] = status.upper()
 
-        # Cache system names for quick mapping
         system_names: Dict[str, str] = {}
-        for s in db["aisystems"].find({}, {"_id": 1, "name": 1}):
+        for s in db["aisystems"].find({}):
             system_names[str(s["_id"])] = s.get("name", "Unknown System")
 
         decisions = []
         for doc in col.find(query).sort("createdAt", -1).limit(limit):
             sys_id_str = str(doc.get("aiSystemId", ""))
-            input_summary = str(doc.get("inputData", {}))
-            if len(input_summary) > 80:
-                input_summary = input_summary[:77] + "..."
-
             created_at = doc.get("createdAt")
-            if isinstance(created_at, datetime):
-                created_str = created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
-            else:
-                created_str = str(created_at)
-
+            created_str = (
+                created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+                if isinstance(created_at, datetime)
+                else str(created_at)
+            )
             decisions.append({
                 "decisionId": str(doc.get("_id", "")),
                 "systemId": sys_id_str,
@@ -138,9 +107,12 @@ def tool_get_recent_decisions(limit: int = 5, system_id: str = "", status: str =
                 "transparencyIndex": round(float(doc.get("transparencyIndex", 0.0)), 4),
                 "ethicalComplianceRate": round(float(doc.get("ethicalComplianceRate", 0.0)), 4),
                 "disparityReduction": round(float(doc.get("disparityReduction", 0.0)), 2),
-                "selfRepairEfficiency": round(float(doc.get("selfRepairEfficiency", 0.0)), 4) if doc.get("selfRepairEfficiency") is not None else None,
+                "selfRepairEfficiency": (
+                    round(float(doc.get("selfRepairEfficiency", 0.0)), 4)
+                    if doc.get("selfRepairEfficiency") is not None
+                    else None
+                ),
                 "status": doc.get("status", "PENDING"),
-                "inputSummary": input_summary,
                 "createdAt": created_str,
             })
         return decisions
@@ -149,38 +121,32 @@ def tool_get_recent_decisions(limit: int = 5, system_id: str = "", status: str =
         return []
 
 
-def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
-    """Retrieve full 4-layer CDT neuro-symbolic audit trace for a specific decision.
-    
-    Args:
-        decision_id: The hex ObjectId string of the decision to inspect.
-        
-    Returns:
-        Structured dictionary containing decision metadata, reasoning steps, bias flags, and AutoRepair status.
-    """
+def tool_get_decision_trace(
+    decision_id: str,
+    user_id: Optional[str] = None,
+    role: str = "VIEWER",
+) -> Dict[str, Any]:
+    """Retrieve full audit trace for a specific decision ID, enforcing tenant ownership."""
     try:
+        if not decision_id or not isinstance(decision_id, str):
+            return {"error": "A valid 24-character decisionId is required."}
+        try:
+            target_oid = ObjectId(decision_id.strip())
+        except Exception:
+            return {"error": f"Invalid decision ID '{decision_id}'."}
+
         db = get_db()
-        target_oid = None
-        if decision_id:
-            try:
-                target_oid = ObjectId(decision_id)
-            except Exception:
-                pass
-
-        if target_oid:
-            doc = db["decisions"].find_one({"_id": target_oid})
-        else:
-            # Fallback to the latest decision if invalid or empty ID
-            doc = db["decisions"].find_one(sort=[("createdAt", -1)])
-
+        doc = db["decisions"].find_one({"_id": target_oid})
         if not doc:
-            return {"error": f"Decision '{decision_id}' not found in database."}
+            return {"error": f"Decision '{decision_id}' not found."}
+
+        if not _is_privileged(role) and str(doc.get("userId")) != str(user_id):
+            return {"error": "Forbidden: you do not have permission to view this decision."}
 
         actual_id = doc["_id"]
         sys_id = doc.get("aiSystemId")
         sys_doc = db["aisystems"].find_one({"_id": sys_id}) if sys_id else None
 
-        # Fetch reasoning steps
         steps = []
         for s in db["reasoningsteps"].find({"decisionId": actual_id}).sort("stepNumber", 1):
             steps.append({
@@ -193,7 +159,6 @@ def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
                 "durationMs": s.get("durationMs", 0),
             })
 
-        # Fetch bias flags using real biasflags schema
         flags = []
         for f in db["biasflags"].find({"decisionId": actual_id}):
             flags.append({
@@ -204,7 +169,6 @@ def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
                 "correctionNote": f.get("correctionNote"),
             })
 
-        # Fetch ethics checks using real ethicschecks + governancerules schema
         ethics = []
         for e in db["ethicschecks"].find({"decisionId": actual_id}):
             rule_doc = db["governancerules"].find_one({"_id": e.get("ruleId")}) if e.get("ruleId") else None
@@ -227,7 +191,11 @@ def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
             "transparencyIndex": round(float(doc.get("transparencyIndex", 0.0)), 4),
             "ethicalComplianceRate": round(float(doc.get("ethicalComplianceRate", 0.0)), 4),
             "disparityReduction": round(float(doc.get("disparityReduction", 0.0)), 2),
-            "selfRepairEfficiency": round(float(doc.get("selfRepairEfficiency", 0.0)), 4) if doc.get("selfRepairEfficiency") is not None else None,
+            "selfRepairEfficiency": (
+                round(float(doc.get("selfRepairEfficiency", 0.0)), 4)
+                if doc.get("selfRepairEfficiency") is not None
+                else None
+            ),
             "status": doc.get("status", "PENDING"),
             "reasoningSteps": steps,
             "biasFlags": flags,
@@ -236,18 +204,11 @@ def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
         }
     except Exception as e:
         logger.error(f"tool_get_decision_trace error: {e}")
-        return {"error": f"Failed to retrieve decision trace: {str(e)}"}
+        return {"error": "Failed to retrieve decision trace."}
 
 
 def tool_get_active_governance_rules(category: str = "") -> List[Dict[str, Any]]:
-    """Retrieve active governance and compliance rules enforced by NeuroCloak.
-    
-    Args:
-        category: Filter by rule category: 'ethics', 'legal', 'safety', 'fairness', or empty for all.
-        
-    Returns:
-        List of active governance rules with requirements and descriptions.
-    """
+    """Retrieve active governance policy rules."""
     try:
         col = get_db()["governancerules"]
         query: Dict[str, Any] = {"isActive": True}
@@ -269,20 +230,27 @@ def tool_get_active_governance_rules(category: str = "") -> List[Dict[str, Any]]
         return []
 
 
-def tool_get_unresolved_anomalies(limit: int = 5) -> List[Dict[str, Any]]:
-    """Retrieve open safety and governance anomaly alerts that require attention.
-    
-    Args:
-        limit: Maximum number of unresolved alerts to return (default 5).
-        
-    Returns:
-        List of open anomaly alerts with severity, message, and timestamp.
-    """
+def tool_get_unresolved_anomalies(
+    limit: int = 5,
+    user_id: Optional[str] = None,
+    role: str = "VIEWER",
+) -> List[Dict[str, Any]]:
+    """Retrieve open anomaly alerts scoped to decisions the caller owns unless ADMIN/AUDITOR."""
     try:
-        col = get_db()["anomalyalerts"]
-        alerts = []
+        db = get_db()
+        col = db["anomalyalerts"]
         limit = max(1, min(int(limit), 20))
-        for doc in col.find({"resolved": False}).sort("createdAt", -1).limit(limit):
+        is_priv = _is_privileged(role)
+        owned_ids = None
+        if not is_priv:
+            if not user_id:
+                return []
+            owned_ids = {d["_id"] for d in db["decisions"].find({"userId": str(user_id)})}
+
+        alerts = []
+        for doc in col.find({"resolved": False}).sort("createdAt", -1):
+            if owned_ids is not None and doc.get("decisionId") not in owned_ids:
+                continue
             alerts.append({
                 "id": str(doc.get("_id", "")),
                 "systemId": str(doc.get("aiSystemId", "")),
@@ -291,218 +259,170 @@ def tool_get_unresolved_anomalies(limit: int = 5) -> List[Dict[str, Any]]:
                 "severity": doc.get("severity", "MEDIUM"),
                 "createdAt": str(doc.get("createdAt", "")),
             })
+            if len(alerts) >= limit:
+                break
         return alerts
     except Exception as e:
         logger.error(f"tool_get_unresolved_anomalies error: {e}")
         return []
 
 
-# List of tools provided to the Gemini model
-GOVERNANCE_TOOLS = [
-    tool_get_ai_systems,
-    tool_get_recent_decisions,
-    tool_get_decision_trace,
-    tool_get_active_governance_rules,
-    tool_get_unresolved_anomalies,
-]
+def _build_scoped_tools(user_id: Optional[str], role: str) -> list:
+    """Create request-scoped tool wrappers binding the authenticated caller's identity."""
+    def get_ai_systems(status: str = "all") -> List[Dict[str, Any]]:
+        return tool_get_ai_systems(status=status)
 
+    def get_recent_decisions(limit: int = 5, system_id: str = "", status: str = "") -> List[Dict[str, Any]]:
+        return tool_get_recent_decisions(
+            limit=limit, system_id=system_id, status=status, user_id=user_id, role=role
+        )
 
-# ---------------------------------------------------------------------------
-# Deterministic Grounded Fallback Engine
-# ---------------------------------------------------------------------------
+    def get_decision_trace(decision_id: str) -> Dict[str, Any]:
+        return tool_get_decision_trace(decision_id=decision_id, user_id=user_id, role=role)
+
+    def get_active_governance_rules(category: str = "") -> List[Dict[str, Any]]:
+        return tool_get_active_governance_rules(category=category)
+
+    def get_unresolved_anomalies(limit: int = 5) -> List[Dict[str, Any]]:
+        return tool_get_unresolved_anomalies(limit=limit, user_id=user_id, role=role)
+
+    return [
+        get_ai_systems,
+        get_recent_decisions,
+        get_decision_trace,
+        get_active_governance_rules,
+        get_unresolved_anomalies,
+    ]
+
 
 def _extract_object_id(text: str) -> Optional[str]:
-    """Extract a 24-character hexadecimal ObjectId string from text."""
     match = re.search(r"\b[0-9a-fA-F]{24}\b", text)
     return match.group(0) if match else None
 
 
-def _deterministic_governance_fallback(message: str, history: Optional[List[Dict[str, Any]]] = None) -> str:
-    """Generate rich, database-grounded markdown response without an external LLM API.
-    
-    This guarantees zero downtime and rich governance answers even when offline
-    or running without a GEMINI_API_KEY.
-    """
+def _deterministic_governance_fallback(
+    message: str,
+    history: Optional[List[Dict[str, Any]]] = None,
+    user_id: Optional[str] = None,
+    role: str = "VIEWER",
+) -> str:
     query = (message or "").strip().lower()
-    oid = _extract_object_id(message)
+    oid = _extract_object_id(message or "")
 
-    # 1. Decision trace explanation / lookup
-    if oid or any(kw in query for kw in ["trace", "decision", "audit decision", "verify decision", "layer 4", "autorepair"]):
-        trace = tool_get_decision_trace(oid or "")
+    # 1. Explicit decision trace lookup by 24-hex ObjectId
+    if oid:
+        trace = tool_get_decision_trace(oid, user_id=user_id, role=role)
         if "error" in trace:
-            return f"⚠️ **Decision Lookup Notice:** {trace['error']}\n\nYou can query registered systems or recent decisions to locate a valid audit ID."
+            return f"**Decision Lookup Notice:** {trace['error']}"
 
         steps = trace.get("reasoningSteps", [])
         bias_flags = trace.get("biasFlags", [])
         disparity_red = trace.get("disparityReduction", 0.0)
         self_repair = trace.get("selfRepairEfficiency")
 
-        steps_table_rows = []
-        for s in steps:
-            steps_table_rows.append(
-                f"| L{s['stepNumber']}: {s['layer']} | {s['description']} | `{s['confidence'] * 100:.1f}%` | {s['durationMs']}ms |"
-            )
+        steps_table_rows = [
+            f"| L{s['stepNumber']}: {s['layer']} | {s['description']} | `{s['confidence'] * 100:.1f}%` |"
+            for s in steps
+        ]
         steps_table = (
-            "| Reasoning Layer | Operation | Confidence | Latency |\n"
-            "| :--- | :--- | :--- | :--- |\n" +
-            ("\n".join(steps_table_rows) if steps_table_rows else "| All Layers | Nominal Execution | `95.0%` | 24ms |")
+            "| Layer | Operation | Confidence |\n"
+            "| :--- | :--- | :--- |\n"
+            + ("\n".join(steps_table_rows) if steps_table_rows else "| - | No steps recorded | - |")
         )
-
-        repair_badge = "RECALIBRATED" if (self_repair and self_repair > 0) else "NOMINAL"
         disparity_sign = "+" if disparity_red >= 0 else ""
-        return f"""### 🛡️ NeuroCloak Neuro-Symbolic Decision Audit Trace
+
+        return f"""### Decision Audit Trace
 **Decision ID:** `{trace['decisionId']}`  
-**AI System:** **{trace['systemName']}** (`{trace['domain']}` domain)  
-**Final Disposition:** `{trace['status']}` | **Outcome:** `{trace['outputDecision']}`
+**Model:** **{trace['systemName']}** (`{trace['domain']}`)  
+**Status:** `{trace['status']}` | **Outcome:** `{trace['outputDecision']}`
 
----
+- **Confidence:** {trace['confidenceScore'] * 100:.2f}%
+- **Rule Compliance:** {trace['ethicalComplianceRate'] * 100:.2f}%
+- **Static Benchmark Disparity Change:** {disparity_sign}{disparity_red:.2f}%
+- **Active Cohort Flags:** {len(bias_flags)}
+- **Self-Repair Score:** {f'{self_repair * 100:.2f}%' if self_repair is not None else 'N/A'}
 
-#### 🔬 4-Layer CDT Neuro-Symbolic Architecture Audit
-1. **Layer 1: Real ML Inference Engine**
-   - Empirical Confidence: **{trace['confidenceScore'] * 100:.2f}%**
-   - Model Attribution: Evaluated with directional feature attributions.
-2. **Layer 2: Protected Attribute Disparity Audit**
-   - Empirical Test Disparity Change: **{disparity_sign}{disparity_red:.2f}%**
-   - Active Bias Flags: **{len(bias_flags)} detected**
-3. **Layer 3: Symbolic Ethical Constraints**
-   - Ethical Compliance Rate: **{trace['ethicalComplianceRate'] * 100:.2f}%**
-   - Regulatory Transparency Index: **{trace['transparencyIndex'] * 100:.2f}%**
-4. **Layer 4: AutoRepair Threshold Calibration**
-   - Status: **{repair_badge}**
-   - AutoRepair Efficiency: **{f'{self_repair * 100:.2f}%' if self_repair is not None else 'N/A'}**
-
----
-
-#### 📋 Execution Trace Steps
 {steps_table}
-
-> **Audit Note:** Reasoning steps, ethics checks, and bias flags are read directly from the stored decision trace in MongoDB.
 """
 
-    # 2. AI Systems inventory & performance
-    if any(kw in query for kw in ["system", "systems", "model", "models", "accuracy", "performance", "best"]):
+    # 2. Recent decisions list (scoped to caller)
+    if any(kw in query for kw in ["decision", "decisions", "recent", "latest", "trace", "audit"]):
+        recent = tool_get_recent_decisions(limit=5, user_id=user_id, role=role)
+        if not recent:
+            return "No accessible decisions found for your account."
+        rows = [
+            f"| `{d['decisionId']}` | {d['systemName']} | `{d['status']}` | {d['outputDecision']} | {d['ethicalComplianceRate'] * 100:.0f}% |"
+            for d in recent
+        ]
+        return (
+            "### Recent Accessible Decisions\n"
+            "| Decision ID | Model | Status | Outcome | Compliance |\n"
+            "| :--- | :--- | :--- | :--- | :--- |\n"
+            + "\n".join(rows)
+            + "\n\nProvide a 24-character decision ID to inspect its full trace."
+        )
+
+    # 3. AI Systems catalog
+    if any(kw in query for kw in ["system", "systems", "model", "models", "accuracy", "performance"]):
         systems = tool_get_ai_systems()
         if not systems:
-            return "ℹ️ No AI systems are currently registered in the database."
-
-        best = max(systems, key=lambda s: s.get("accuracy", 0.0))
-        highest_fairness = max(systems, key=lambda s: s.get("fairnessScore", 0.0))
-
-        table_rows = []
-        for s in systems:
-            status_emoji = "🟢" if s["isActive"] else "🔴"
-            table_rows.append(
-                f"| {status_emoji} **{s['name']}** | `{s['domain']}` | **{s['accuracy']}%** | {s['fairnessScore']}% | {s['precision']}% | {s['recall']}% |"
-            )
-        table = (
-            "| Model Name | Domain | Accuracy | Fairness | Precision | Recall |\n"
-            "| :--- | :--- | :--- | :--- | :--- | :--- |\n" +
-            "\n".join(table_rows)
+            return "No AI systems are currently registered in the database."
+        rows = [
+            f"| **{s['name']}** | `{s['domain']}` | **{s['accuracy']}%** | {s['precision']}% | {s['recall']}% |"
+            for s in systems
+        ]
+        return (
+            "### Registered AI Models\n"
+            "| Model Name | Domain | Accuracy | Precision | Recall |\n"
+            "| :--- | :--- | :--- | :--- | :--- |\n"
+            + "\n".join(rows)
         )
 
-        return f"""### 🤖 NeuroCloak Monitored AI Systems Overview
-Currently tracking **{len(systems)} AI models** across active governance environments.
-
-{table}
-
----
-
-#### 🏆 Governance Highlights
-- **Highest Accuracy Model:** **{best['name']}** at **{best['accuracy']}%** (`{best['domain']}` domain).
-- **Benchmark Fairness Score:** **{highest_fairness['name']}** at **{highest_fairness['fairnessScore']}%**.
-- All monitored models are backed by real pre-trained pipelines (`joblib`) and evaluated via the 4-layer Cognitive Discrepancy Tolerator (CDT).
-"""
-
-    # 3. Governance Rules & Policies
-    if any(kw in query for kw in ["rule", "rules", "policy", "policies", "compliance", "regulation", "ethics"]):
+    # 4. Governance Rules
+    if any(kw in query for kw in ["rule", "rules", "policy", "policies", "compliance", "ethics"]):
         rules = tool_get_active_governance_rules()
         if not rules:
-            return "ℹ️ No active governance rules are currently stored in the database."
+            return "No active governance rules are currently stored in the database."
+        rule_items = "\n".join(
+            f"- **{r['name']}** (`{r['category'].upper()}`): {r['description']}"
+            for r in rules
+        )
+        return f"### Active Governance Rules\n{rule_items}"
 
-        rule_items = []
-        for r in rules:
-            rule_items.append(
-                f"- **{r['name']}** (`{r['category'].upper()}`): {r['description']}"
-            )
-        rules_text = "\n".join(rule_items)
-
-        return f"""### 📜 Active Governance & Regulatory Policies
-NeuroCloak enforces strict neuro-symbolic ethical constraints across all decision pipelines:
-
-{rules_text}
-
-> **Policy Enforcement:** Rules in the `ethics`, `fairness`, and `safety` categories are evaluated symbolically at Layer 3 and can trigger dynamic threshold repair at Layer 4.
-"""
-
-    # 4. Anomaly Alerts & Violations
-    if any(kw in query for kw in ["anomaly", "anomalies", "alert", "alerts", "violation", "issue", "danger"]):
-        alerts = tool_get_unresolved_anomalies()
+    # 5. Anomaly Alerts (scoped to caller)
+    if any(kw in query for kw in ["anomaly", "anomalies", "alert", "alerts", "violation"]):
+        alerts = tool_get_unresolved_anomalies(user_id=user_id, role=role)
         if not alerts:
-            return """### ✅ Anomaly Security Status: Clean
-**Zero unresolved anomalies detected.** All live AI models are operating within nominal statistical variance and ethical safety bounds.
+            return "Zero unresolved anomaly alerts found for your accessible decisions."
+        items = "\n".join(f"- [{a['severity']}] **{a['type']}**: {a['message']}" for a in alerts)
+        return f"### Open Anomaly Alerts ({len(alerts)})\n{items}"
 
-- **Real-time Drift Detection:** Active
-- **Disparity Spikes:** None recorded
-- **AutoRepair Failures:** 0%
-"""
-
-        alert_items = []
-        for a in alerts:
-            sev_badge = f"⚠️ [{a['severity']}]"
-            alert_items.append(f"- {sev_badge} **{a['type']}**: {a['message']} (Alert ID: `{a['id']}`)")
-
-        return f"""### ⚠️ Open Governance Anomaly Alerts ({len(alerts)})
-The following safety and disparity flags require investigation:
-
-{"\n".join(alert_items)}
-
-Use the Anomalies dashboard to review root causes and trigger remediation.
-"""
-
-    # 5. Default General Overview / Greetings
+    # 6. Scoped overview
     systems = tool_get_ai_systems()
-    recent = tool_get_recent_decisions(limit=3)
-    unresolved_alerts = tool_get_unresolved_anomalies(limit=1)
+    recent = tool_get_recent_decisions(limit=3, user_id=user_id, role=role)
+    alerts = tool_get_unresolved_anomalies(limit=5, user_id=user_id, role=role)
 
-    return f"""### 🛡️ NeuroCloak AI Governance Intelligence
-Welcome! I am your **NeuroCloak Chief AI Governance Officer**. I continuously monitor model integrity, demographic parity, and neuro-symbolic ethical compliance across your enterprise deployments.
+    return f"""### NeuroCloak Audit Assistant
+- **Registered Models:** {len(systems)}
+- **Your Recent Accessible Decisions:** {len(recent)}
+- **Accessible Open Alerts:** {len(alerts)}
 
-#### 📊 Live Deployment Health
-- **Monitored Models:** **{len(systems)} active systems** (Healthcare, Finance, Industrial)
-- **Recent Audits Recorded:** **{len(recent)} recent decisions** indexed
-- **Open Anomalies:** **{len(unresolved_alerts)} unresolved alerts**
-- **Neuro-Symbolic Engine:** 4-Layer CDT with Validation-Tuned Group Thresholds
-
----
-
-#### 💡 Quick Auditing Inquiries
-- Ask *"Show all AI systems and their accuracy"* to review model benchmarks.
-- Ask *"Audit the latest decisions"* to view recent inference logs and status flags.
-- Ask *"Explain decision [ID]"* for an in-depth 4-layer neuro-symbolic trace report.
-- Ask *"What governance rules are active?"* to inspect compliance constraints.
+Ask about registered models, your recent decisions, active governance rules, or paste a 24-character decision ID to inspect its trace.
 """
 
 
-# ---------------------------------------------------------------------------
-# Core Query Functionality
-# ---------------------------------------------------------------------------
-
-def query_governance_officer(message: str, history: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
-    """Query the NeuroCloak Governance Officer using Gemini with tool calling or deterministic fallback.
-    
-    Args:
-        message: The user's prompt or auditing inquiry.
-        history: Optional multi-turn conversation history list of {'role': 'user'|'model', 'content': str}.
-        
-    Returns:
-        Dict with {'response': str, 'engine': 'gemini' | 'grounded_fallback'}
-    """
+def query_governance_officer(
+    message: str,
+    history: Optional[List[Dict[str, Any]]] = None,
+    user_id: Optional[str] = None,
+    role: str = "VIEWER",
+) -> Dict[str, Any]:
+    """Query the governance assistant using strictly scoped tools."""
     api_key = Config.GEMINI_API_KEY
     if not api_key:
-        logger.info("GEMINI_API_KEY not configured. Using deterministic grounded fallback.")
         return {
-            "response": _deterministic_governance_fallback(message, history),
-            "engine": "grounded_fallback"
+            "response": _deterministic_governance_fallback(message, history, user_id=user_id, role=role),
+            "engine": "grounded_fallback",
         }
 
     try:
@@ -510,75 +430,61 @@ def query_governance_officer(message: str, history: Optional[List[Dict[str, Any]
         from google.genai import types
 
         client = genai.Client(api_key=api_key)
-
+        scoped_tools = _build_scoped_tools(user_id=user_id, role=role)
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             temperature=0.2,
-            tools=GOVERNANCE_TOOLS,
+            tools=scoped_tools,
         )
 
-        # Convert simple history dicts to types.Content if provided
         formatted_history: List[types.Content] = []
         if history:
             for item in history:
-                role = "user" if item.get("role") == "user" else "model"
+                item_role = "user" if item.get("role") == "user" else "model"
                 text_part = item.get("content") or item.get("text") or ""
                 if text_part:
                     formatted_history.append(
                         types.Content(
-                            role=role,
-                            parts=[types.Part.from_text(text=text_part)]
+                            role=item_role,
+                            parts=[types.Part.from_text(text=text_part)],
                         )
                     )
 
-        # Create chat session with multi-turn history and tools
         chat = client.chats.create(
             model=GEMINI_PRIMARY_MODEL,
             config=config,
             history=formatted_history if formatted_history else None,
         )
-
         response = chat.send_message(message)
         response_text = response.text or ""
 
         if not response_text.strip():
-            # If model returned empty string or only function call without final text
-            response_text = _deterministic_governance_fallback(message, history)
+            response_text = _deterministic_governance_fallback(message, history, user_id=user_id, role=role)
 
-        return {
-            "response": response_text,
-            "engine": "gemini"
-        }
-
+        return {"response": response_text, "engine": "gemini"}
     except Exception as e:
         logger.warning(f"Gemini API invocation encountered error ({e}). Falling back gracefully.")
         return {
-            "response": _deterministic_governance_fallback(message, history),
-            "engine": "grounded_fallback"
+            "response": _deterministic_governance_fallback(message, history, user_id=user_id, role=role),
+            "engine": "grounded_fallback",
         }
 
 
-def explain_decision_trace(decision_id: str) -> Dict[str, Any]:
-    """Generate an authoritative explainability report for a specific decision.
-    
-    Used by POST /api/decisions/:id/verify and the frontend DecisionDetail view.
-    
-    Args:
-        decision_id: The hex ObjectId string of the decision.
-        
-    Returns:
-        Dict with {'decision_id': str, 'explanation': str, 'trace': dict, 'verified': bool}
-    """
-    trace_data = tool_get_decision_trace(decision_id)
+def explain_decision_trace(
+    decision_id: str,
+    user_id: Optional[str] = None,
+    role: str = "ADMIN",
+) -> Dict[str, Any]:
+    """Generate a governance explanation for a specific decision ID, enforcing caller scope."""
+    trace_data = tool_get_decision_trace(decision_id, user_id=user_id, role=role)
     if "error" in trace_data:
         return {
             "decision_id": decision_id,
-            "explanation": f"⚠️ **Decision Audit Error:** {trace_data['error']}",
+            "explanation": f"**Decision Audit Error:** {trace_data['error']}",
             "trace": {},
             "verified": False,
         }
 
-    # If Gemini is available, ask for tailored executive reasoning
     api_key = Config.GEMINI_API_KEY
     if api_key:
         try:
@@ -587,24 +493,17 @@ def explain_decision_trace(decision_id: str) -> Dict[str, Any]:
 
             client = genai.Client(api_key=api_key)
             prompt = (
-                f"Analyze the following 4-layer CDT decision audit trace and provide a structured, "
-                f"executive-grade governance explanation covering:\n"
-                f"1. Layer 1: Empirical ML Inference & Attributions\n"
-                f"2. Layer 2: Demographic Parity & Disparity Audit\n"
-                f"3. Layer 3: Symbolic Ethical Constraints\n"
-                f"4. Layer 4: AutoRepair Dynamic Threshold Recalibration (theta_OOF) & Final Disposition\n\n"
-                f"Trace Data:\n{json.dumps(trace_data, default=str)}"
+                "Analyze this decision audit trace factually without inventing metrics:\n"
+                f"{json.dumps(trace_data, default=str)}"
             )
-
             response = client.models.generate_content(
                 model=GEMINI_PRIMARY_MODEL,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTION,
                     temperature=0.2,
-                )
+                ),
             )
-
             if response.text and response.text.strip():
                 return {
                     "decision_id": decision_id,
@@ -615,8 +514,7 @@ def explain_decision_trace(decision_id: str) -> Dict[str, Any]:
         except Exception as e:
             logger.warning(f"Gemini explain_decision_trace API call failed ({e}). Using deterministic synthesis.")
 
-    # Fallback to deterministic synthesis
-    explanation = _deterministic_governance_fallback(f"explain decision {decision_id}")
+    explanation = _deterministic_governance_fallback(decision_id, user_id=user_id, role=role)
     return {
         "decision_id": decision_id,
         "explanation": explanation,

@@ -110,6 +110,9 @@ class _InMemoryCollection:
                 matched += 1
                 if "$set" in update:
                     d.update(update["$set"])
+                if "$inc" in update:
+                    for k, v in update["$inc"].items():
+                        d[k] = d.get(k, 0) + v
                 break
         return SimpleNamespace(matched_count=matched)
 
@@ -118,6 +121,9 @@ class _InMemoryCollection:
             if self._matches(d, filt):
                 if "$set" in update:
                     d.update(update["$set"])
+                if "$inc" in update:
+                    for k, v in update["$inc"].items():
+                        d[k] = d.get(k, 0) + v
                 return dict(d)
         return None
 
@@ -151,7 +157,7 @@ def _seed_minimal_systems(db):
             ("MedDiag-Vision (Clinical Triage)", "healthcare"),
             ("Industrial-Telemetry-Monitor", "industrial"),
         ]:
-            db["aisystems"].insert_one({
+            res = db["aisystems"].insert_one({
                 "name": name,
                 "domain": domain,
                 "description": f"Seeded {domain} system",
@@ -164,12 +170,35 @@ def _seed_minimal_systems(db):
                 "createdAt": now,
                 "updatedAt": now,
             })
+            sys_oid = res.inserted_id
+            if db["governancerules"].count_documents({"aiSystemId": sys_oid}) == 0:
+                default_rules = [
+                    ("fairness", "Demographic Group Disparity Audit", 0.2),
+                    ("ethics", "Adverse Outcome Human Review", 0.15),
+                    ("safety", "Domain Probability Bounds Check", 0.15),
+                    ("legal", "Audit Trail Completeness", 0.1),
+                ]
+                for category, rule_name, weight in default_rules:
+                    db["governancerules"].insert_one({
+                        "aiSystemId": sys_oid,
+                        "name": rule_name,
+                        "description": f"Default {category} rule for {domain}",
+                        "category": category,
+                        "severity": "HIGH",
+                        "isActive": True,
+                        "weight": weight,
+                        "createdAt": now,
+                        "updatedAt": now,
+                    })
 
 
 @pytest.fixture(scope="session")
 def flask_app():
     """Session-scoped Flask application instance."""
     app.config["TESTING"] = True
+    from lib.limiter import limiter
+
+    limiter.enabled = False
     try:
         db = mongo_mod.connect_mongodb()
     except Exception:

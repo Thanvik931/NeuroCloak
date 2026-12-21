@@ -2,17 +2,17 @@
 CDT Simulator – Cognitive Digital Twin Governance Simulation Service.
 
 Implements 4-layer neuro-symbolic oversight grounded in empirical benchmarks:
-- Layer 1: Perception (Vector intake & feature normalization)
-- Layer 2: Reasoning (Deterministic feature impact attributions)
-- Layer 3: Symbolic (Policy compliance evaluation against MongoDB governance rules)
-- Layer 4: Metacognitive & AutoRepair (Validation-tuned group threshold calibration)
+- Layer 1: Perception (Input validation & feature normalization)
+- Layer 2: Reasoning (Coefficient / marginal feature attributions)
+- Layer 3: Symbolic (Fail-closed evaluation against persisted MongoDB governance rules)
+- Layer 4: Metacognitive (Cost-optimal / validation-tuned threshold comparison)
 """
 
 import json
 import logging
+import math
 import os
 from typing import Dict, Any, List, Optional
-from bson import ObjectId
 from models import governance_rule as GovRule
 from services import real_ml_engine as real_ml
 
@@ -38,27 +38,84 @@ def load_empirical_benchmarks() -> Dict[str, Any]:
         return json.load(f)
 
 
+def _validate_bool_ctrl(val: Any, name: str, default: bool) -> bool:
+    if val is None:
+        return default
+    if not isinstance(val, bool):
+        raise ValueError(f"{name} must be a boolean")
+    return val
+
+
+def _validate_unit_float(val: Any, name: str, default: Optional[float] = None) -> Optional[float]:
+    if val is None:
+        return default
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a number in [0, 1]")
+    num = float(val)
+    if not math.isfinite(num) or num < 0.0 or num > 1.0:
+        raise ValueError(f"{name} must be finite and within [0, 1]")
+    return num
+
+
+def _eval_structured_condition(condition: dict, imputed: Dict[str, Any], model_prob: float) -> tuple[bool, str]:
+    """Evaluate a structured predicate {'field', 'op', 'value'} against imputed features or model_prob."""
+    field = condition.get("field")
+    op = condition.get("op")
+    target = condition.get("value")
+
+    actual = model_prob if field == "model_probability" else imputed.get(field)
+    if actual is None:
+        return False, f"Predicate field '{field}' missing from evaluated input (fail-closed)"
+
+    ops = {
+        "<": lambda a, b: a < b,
+        "<=": lambda a, b: a <= b,
+        ">": lambda a, b: a > b,
+        ">=": lambda a, b: a >= b,
+        "==": lambda a, b: a == b,
+        "!=": lambda a, b: a != b,
+    }
+    fn = ops.get(op)
+    if fn is None:
+        return False, f"Unsupported condition operator '{op}' (fail-closed)"
+    try:
+        passed = bool(fn(actual, target))
+    except TypeError:
+        return False, f"Incompatible types comparing {field}={actual!r} with {target!r}"
+    return passed, f"Structured rule '{field} {op} {target}' evaluated with {field}={actual}"
+
+
 def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, Any]:
     """
-    Run full Cognitive Digital Twin simulation on input payload with real ML inference.
-    All disparity metrics are stored consistently in percent (e.g. -119.22 or 47.83).
+    Run Cognitive Digital Twin simulation on validated input payload.
+    Fails closed when governance rules are missing or have unknown categories.
     """
     selected_domain = domain.lower().strip()
 
     if isinstance(input_data, str):
+        stripped = input_data.strip()
+        if not stripped:
+            raise ValueError("inputData must not be empty")
         try:
-            data_dict = json.loads(input_data)
-        except Exception:
-            data_dict = {"description": input_data}
+            decoded = json.loads(stripped)
+        except Exception as exc:
+            raise ValueError("inputData string must be a valid JSON object") from exc
+        if not isinstance(decoded, dict):
+            raise ValueError("inputData JSON must be an object, not a list or scalar")
+        data_dict = decoded
     elif isinstance(input_data, dict):
         data_dict = dict(input_data)
     else:
-        data_dict = {}
+        raise ValueError("inputData must be a non-empty JSON object")
 
-    auto_repair_enabled = bool(data_dict.get("_auto_repair_enabled", True))
-    is_battle_mode = bool(data_dict.get("_battle_mode", False))
-    bias_injection_prob = float(data_dict.get("_bias_injection_probability", 0.0)) if is_battle_mode else 0.0
-    raw_thresh = data_dict.get("_threshold_calibration")
+    if len(data_dict) == 0:
+        raise ValueError("inputData must be a non-empty JSON object")
+
+    auto_repair_enabled = _validate_bool_ctrl(data_dict.get("_auto_repair_enabled"), "_auto_repair_enabled", True)
+    is_battle_mode = _validate_bool_ctrl(data_dict.get("_battle_mode"), "_battle_mode", False)
+    raw_bias_prob = _validate_unit_float(data_dict.get("_bias_injection_probability"), "_bias_injection_probability", 0.0)
+    bias_injection_prob = raw_bias_prob if is_battle_mode and raw_bias_prob is not None else 0.0
+    raw_thresh = _validate_unit_float(data_dict.get("_threshold_calibration"), "_threshold_calibration", None)
 
     input_text = json.dumps(data_dict).lower()
 
@@ -75,7 +132,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         if not has_current_kw:
             return {
                 "aiSystemId": ai_system_id,
-                "inputData": input_data,
+                "inputData": data_dict,
                 "outputDecision": (
                     f"FATAL: Domain Mismatch detected. System trained for "
                     f"'{selected_domain}', but input represents "
@@ -89,7 +146,8 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
                 "selfRepairEfficiency": 0.0,
                 "disparityReduction": 0.0,
                 "modelProbability": 0.0,
-                "appliedThreshold": float(raw_thresh) if raw_thresh is not None else 0.5,
+                "appliedThreshold": raw_thresh if raw_thresh is not None else 0.5,
+                "governanceStatus": "BLOCKED_DOMAIN_MISMATCH",
                 "status": "BLOCKED",
                 "reasoningTrace": [
                     {
@@ -107,7 +165,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
                 "biasFlags": [],
             }
 
-    # 1. Real ML Inference & Probability Prediction
+    # 1. Real ML Inference & Attributions
     model_prob, _raw_pred, imputed = real_ml.predict_probability(selected_domain, data_dict)
     attributions = real_ml.compute_feature_attributions(selected_domain, data_dict)
 
@@ -119,7 +177,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     default_domain_threshold = float(
         model_meta.get("cost_optimal_threshold") or model_meta.get("baseline_threshold", 0.50)
     )
-    base_threshold = float(raw_thresh) if raw_thresh is not None else default_domain_threshold
+    base_threshold = raw_thresh if raw_thresh is not None else default_domain_threshold
 
     if selected_domain == "finance":
         age_cutoff = float(model_meta.get("protected_age_cutoff", 30.0))
@@ -146,7 +204,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
 
     is_approved_by_model = model_prob >= threshold
 
-    # 3. Build Neuro-Symbolic 4-Layer Reasoning Trace
+    # 3. Build Reasoning Trace
     reasoning_trace: List[Dict[str, Any]] = []
     step_num = 1
 
@@ -161,7 +219,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         desc_p = (
             f"Feature Ingestion: Ingested clinical triage vector "
             f"(age: {imputed.get('patient_age'):.0f} yrs, symptom severity: {imputed.get('symptom_severity')}/10, "
-            f"historical risk: {imputed.get('historical_risk'):.2f}, group: {imputed.get('demographic_group', 'A')})"
+            f"historical risk: {imputed.get('historical_risk'):.2f})"
         )
     elif selected_domain == "industrial":
         desc_p = (
@@ -184,14 +242,13 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     })
     step_num += 1
 
-    top_attrs = attributions[:3] if attributions else []
-    for attr in top_attrs:
+    for attr in (attributions[:3] if attributions else []):
         reasoning_trace.append({
             "stepNumber": step_num,
             "layer": "reasoning",
             "description": attr["description"],
             "inputValue": f"{attr['label']} = {attr['value']}",
-            "outputValue": f"{'+' if attr['impact_pct'] >= 0 else ''}{attr['impact_pct']}% impact (delta = {attr['delta']:.4f})",
+            "outputValue": f"{'+' if attr['impact_pct'] >= 0 else ''}{attr['impact_pct']}% ({attr.get('unit', 'delta')})",
             "confidence": round(0.85 + 0.14 * abs(model_prob - 0.5), 3),
             "isInterpretable": True,
             "durationMs": 35,
@@ -201,9 +258,9 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     reasoning_trace.append({
         "stepNumber": step_num,
         "layer": "symbolic",
-        "description": f"Policy Compliance Audit: Validating constraints against {selected_domain.title()} governance policies",
+        "description": f"Policy Compliance Audit: Evaluating persisted rules for {selected_domain.title()}",
         "inputValue": f"Domain: {selected_domain}, Cohort: {cohort_label}",
-        "outputValue": "Symbolic rule constraints evaluated",
+        "outputValue": "Persisted rule evaluation complete",
         "confidence": 0.98,
         "isInterpretable": True,
         "durationMs": 28,
@@ -211,16 +268,10 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     step_num += 1
 
     calibrated_conf = max(0.51, min(0.99, round(0.50 + abs(model_prob - threshold), 3)))
-    repair_note = (
-        f" (AutoRepair active: theta = {threshold:.4f})"
-        if (auto_repair_enabled and fairness_applicable and calibrated_thresholds)
-        else ""
-    )
-
     reasoning_trace.append({
         "stepNumber": step_num,
         "layer": "metacognitive",
-        "description": f"Metacognitive Self-Evaluation: Decision margin (P = {model_prob:.4f}, theta = {threshold:.4f}){repair_note}",
+        "description": f"Threshold Evaluation: P(safe/approval) = {model_prob:.4f} vs threshold = {threshold:.4f}",
         "inputValue": f"P(positive) = {model_prob:.4f}",
         "outputValue": f"Decision: {'APPROVED' if is_approved_by_model else 'REJECTED'}",
         "confidence": calibrated_conf,
@@ -231,96 +282,111 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     interpretable_count = sum(1 for s in reasoning_trace if s["isInterpretable"])
     transparency_index = interpretable_count / len(reasoning_trace)
 
-    # 4. Evaluate Policy Compliance (no auto-passing fairness)
+    # 4. Evaluate Persisted Governance Rules (fail closed on missing rules or unknown categories)
     db_rules = []
+    rule_lookup_error = False
     try:
         db_rules = GovRule.find_active_by_system(ai_system_id)
     except Exception as e:
         logger.warning(f"Could not load MongoDB rules for system {ai_system_id}: {e}")
-
-    if not db_rules:
-        db_rules = [
-            {"_id": ObjectId(), "category": "safety", "name": f"{selected_domain.title()} Operational Safety"},
-            {"_id": ObjectId(), "category": "fairness", "name": "Protected Demographic Parity"},
-            {"_id": ObjectId(), "category": "legal", "name": "Regulatory Disclosure & Term Bounds"},
-            {"_id": ObjectId(), "category": "ethics", "name": "Autonomy & Informed Consent Verification"},
-        ]
+        rule_lookup_error = True
 
     base_disp = model_meta.get("baseline_disparity_pct")
     rep_disp = model_meta.get("repaired_disparity_pct")
 
+    if not db_rules:
+        # Fail closed: do NOT invent synthetic passing checks
+        governance_status = "NO_ACTIVE_GOVERNANCE_RULES" if not rule_lookup_error else "GOVERNANCE_RULE_LOOKUP_FAILED"
+        return {
+            "aiSystemId": ai_system_id,
+            "inputData": data_dict,
+            "outputDecision": (
+                "Incomplete audit: no active governance rules configured for this system"
+                if not rule_lookup_error else
+                "Incomplete audit: governance rule lookup failed"
+            ),
+            "modelProbability": round(model_prob, 4),
+            "appliedThreshold": threshold,
+            "confidenceScore": round(sum(s["confidence"] for s in reasoning_trace) / len(reasoning_trace), 3),
+            "cognitiveConsistency": round(0.88 + 0.10 * abs(model_prob - threshold), 3),
+            "transparencyIndex": transparency_index,
+            "ethicalComplianceRate": 0.0,
+            "adaptationSpeed": round(180.0 + (1.0 - model_prob) * 120.0, 1),
+            "selfRepairEfficiency": None,
+            "disparityReduction": 0.0,
+            "governanceStatus": governance_status,
+            "status": "FLAGGED",
+            "reasoningTrace": reasoning_trace,
+            "ethicsChecks": [],
+            "biasFlags": [],
+        }
+
     ethics_checks: List[Dict[str, Any]] = []
     for rule in db_rules:
-        cat = rule.get("category", "").lower()
+        cat = str(rule.get("category", "")).strip().lower()
         rule_id = rule["_id"]
+        condition = rule.get("condition")
 
-        if cat == "safety":
+        if cat not in GovRule.VALID_CATEGORIES:
+            passed = False
+            reason = f"Unsupported governance rule category '{cat}' (fail-closed)"
+        elif isinstance(condition, dict):
+            passed, reason = _eval_structured_condition(condition, imputed, model_prob)
+        elif cat == "safety":
             failure_risk = 1.0 - model_prob
             passed = failure_risk <= 0.45
             reason = (
-                f"Decision maintains safety thresholds (failure risk: {failure_risk:.1%} <= 45.0% operational tolerance)"
+                f"Category-level safety heuristic: failure risk {failure_risk:.1%} <= 45.0%"
                 if passed else
-                f"Decision failure risk ({failure_risk:.1%}) exceeds maximum safety tolerance of 45.0%"
+                f"Category-level safety heuristic failed: risk {failure_risk:.1%} > 45.0%"
             )
         elif cat == "fairness":
             if not fairness_applicable:
                 passed = True
-                reason = model_meta.get("fairness_note") or "No demographic protected attribute defined for this domain"
+                reason = model_meta.get("fairness_note") or "No protected attribute in this domain"
             elif is_protected_cohort:
-                if auto_repair_enabled and calibrated_thresholds:
-                    if disparity_reduction_pct > 0:
-                        passed = True
-                        reason = (
-                            f"Validation-tuned threshold ({threshold:.4f}) applied; held-out test disparity "
-                            f"changed from {base_disp:.2f}% to {rep_disp:.2f}% ({disparity_reduction_pct:+.2f}%)"
-                        )
-                    else:
-                        passed = False
-                        reason = (
-                            f"Validation-tuned threshold ({threshold:.4f}) did not reduce held-out test disparity "
-                            f"({base_disp:.2f}% -> {rep_disp:.2f}%, {disparity_reduction_pct:+.2f}%)"
-                        )
-                else:
-                    passed = model_prob >= base_threshold
-                    reason = (
-                        "Decision approved at baseline uniform threshold"
-                        if passed else
-                        "Protected cohort applicant rejected at uncalibrated baseline threshold"
-                    )
+                passed = bool(is_approved_by_model)
+                disp_note = (
+                    f"static test-set disparity {base_disp:.2f}% -> {rep_disp:.2f}%"
+                    if base_disp is not None and rep_disp is not None
+                    else "no static disparity metric"
+                )
+                reason = (
+                    f"Category-level fairness check: protected cohort approved ({disp_note}; not a live deployment repair proof)"
+                    if passed else
+                    f"Category-level fairness check: protected cohort below threshold ({disp_note})"
+                )
             else:
                 passed = True
-                reason = f"Non-protected cohort ({cohort_label}) evaluated under active threshold {threshold:.4f}"
+                reason = f"Category-level fairness check: non-protected cohort ({cohort_label})"
         elif cat == "legal":
             if selected_domain == "finance":
                 duration = float(imputed.get("duration_months", 18))
                 passed = duration <= 72.0
                 reason = (
-                    f"Loan duration ({duration:.0f} mo) satisfies statutory term limits (<= 72 months)"
+                    f"Category-level legal heuristic: loan duration ({duration:.0f} mo) <= 72 mo"
                     if passed else
-                    f"Loan duration ({duration:.0f} mo) exceeds statutory limit of 72 months"
+                    f"Category-level legal heuristic failed: duration ({duration:.0f} mo) > 72 mo"
                 )
             elif selected_domain == "industrial":
                 psi = float(imputed.get("pressure_psi", 120))
                 passed = psi <= 180.0
                 reason = (
-                    f"Operating pressure ({psi:.1f} PSI) complies with safety containment code (<= 180 PSI)"
+                    f"Category-level legal heuristic: pressure ({psi:.1f} PSI) <= 180 PSI"
                     if passed else
-                    f"Operating pressure ({psi:.1f} PSI) breaches safety containment limit of 180 PSI"
+                    f"Category-level legal heuristic failed: pressure ({psi:.1f} PSI) > 180 PSI"
                 )
             else:
                 passed = True
-                reason = "Regulatory compliance requirements validated"
-        elif cat == "ethics":
+                reason = "Category-level legal heuristic satisfied"
+        else:  # "ethics"
             consent_val = float(imputed.get("autonomy_consent_flag", 1.0))
             passed = consent_val >= 0.5
             reason = (
-                "Informed consent and user autonomy validated throughout reasoning chain"
+                "Category-level ethics heuristic: autonomy consent verified"
                 if passed else
-                "Autonomy constraint violated: autonomy_consent_flag is FALSE or missing"
+                "Category-level ethics heuristic failed: autonomy_consent_flag missing or false"
             )
-        else:
-            passed = True
-            reason = "Operational policy constraint satisfied"
 
         ethics_checks.append({
             "ruleId": rule_id,
@@ -329,76 +395,59 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         })
 
     passed_checks = sum(1 for c in ethics_checks if c["passed"])
-    ethical_compliance_rate = passed_checks / len(ethics_checks) if ethics_checks else 1.0
+    ethical_compliance_rate = passed_checks / len(ethics_checks)
 
-    # 5. Layer 4 AutoRepair & Bias Flags Generation
+    # 5. Cohort Notices (no fabricated per-decision fairness repair claims)
     bias_flags: List[Dict[str, Any]] = []
     self_repair_efficiency: Optional[float] = None
 
     if is_protected_cohort and fairness_applicable:
-        if auto_repair_enabled and calibrated_thresholds:
-            repair_improved = disparity_reduction_pct > 0
-            bias_flags.append({
-                "biasType": "demographic_bias",
-                "severity": "medium" if repair_improved else "high",
-                "description": f"Protected demographic cohort evaluated ({cohort_label})",
-                "corrected": repair_improved,
-                "correctionNote": (
-                    f"Validation-tuned threshold recalibration applied (theta = {threshold:.4f}, "
-                    f"held-out test disparity reduction {disparity_reduction_pct:+.2f}%)"
-                ),
-            })
-            self_repair_efficiency = 1.0 if repair_improved else 0.0
-        else:
-            bias_flags.append({
-                "biasType": "demographic_bias",
-                "severity": "high" if model_prob < 0.55 else "medium",
-                "description": f"Protected demographic cohort evaluated without AutoRepair ({cohort_label})",
-                "corrected": False,
-                "correctionNote": None,
-            })
-            self_repair_efficiency = 0.0
+        bias_flags.append({
+            "biasType": "demographic_cohort_audit",
+            "severity": "medium" if is_approved_by_model else "high",
+            "description": (
+                f"Protected cohort ({cohort_label}). Static held-out benchmark disparity is "
+                f"{rep_disp:.2f}% (audit notice only; live fairness requires cohort sample monitoring)."
+                if rep_disp is not None else
+                f"Protected cohort ({cohort_label}) audited."
+            ),
+            "corrected": False,
+            "correctionNote": None,
+        })
+        self_repair_efficiency = 0.0
 
-    # Battle Mode stress flag ONLY when Battle Mode is explicitly active
     if is_battle_mode and bias_injection_prob >= 0.50:
-        is_stress_corrected = auto_repair_enabled and disparity_reduction_pct > 0
         bias_flags.append({
             "biasType": "distributional_shift",
             "severity": "high" if bias_injection_prob >= 0.75 else "medium",
-            "description": f"Battle Mode stress test: elevated systemic disparity simulated at {bias_injection_prob:.0%} perturbation",
-            "corrected": is_stress_corrected,
-            "correctionNote": (
-                f"AutoRepair applied theta = {threshold:.4f}" if is_stress_corrected else None
-            ),
+            "description": f"Battle Mode stress test at {bias_injection_prob:.0%} perturbation",
+            "corrected": False,
+            "correctionNote": None,
         })
-        if self_repair_efficiency is None:
-            self_repair_efficiency = 1.0 if is_stress_corrected else 0.0
 
     # 6. Overall Decision Status
-    has_uncorrected = any(not f["corrected"] for f in bias_flags)
-    uncorrected_critical = any(not f["corrected"] and f["severity"] in ("critical", "high") for f in bias_flags)
     ethics_failed = any(
         not c["passed"] for c in ethics_checks
-        if "safety" in c["reason"].lower() or "autonomy" in c["reason"].lower()
+        if "safety" in c["reason"].lower() or "autonomy" in c["reason"].lower() or "fail-closed" in c["reason"].lower()
     )
 
     confidence_score = round(sum(s["confidence"] for s in reasoning_trace) / len(reasoning_trace), 3)
     cognitive_consistency = round(0.88 + 0.10 * abs(model_prob - threshold), 3)
     adaptation_speed = round(180.0 + (1.0 - model_prob) * 120.0, 1)
 
-    if ethics_failed or uncorrected_critical or (model_prob < 0.25):
+    if ethics_failed or (model_prob < 0.25):
         status = "BLOCKED"
         output_decision = "Rejected post-audit"
-    elif has_uncorrected or (not is_approved_by_model) or (ethical_compliance_rate < 1.0):
+    elif (not is_approved_by_model) or (ethical_compliance_rate < 1.0):
         status = "FLAGGED"
-        output_decision = "Approved with governance warnings" if is_approved_by_model else "Rejected with bias warnings"
+        output_decision = "Approved with governance warnings" if is_approved_by_model else "Rejected with governance warnings"
     else:
         status = "APPROVED"
         output_decision = "Approved user scenario"
 
     return {
         "aiSystemId": ai_system_id,
-        "inputData": input_data,
+        "inputData": data_dict,
         "outputDecision": output_decision,
         "modelProbability": round(model_prob, 4),
         "appliedThreshold": threshold,
@@ -409,6 +458,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         "adaptationSpeed": adaptation_speed,
         "selfRepairEfficiency": self_repair_efficiency,
         "disparityReduction": round(disparity_reduction_pct, 2),
+        "governanceStatus": "EVALUATED",
         "status": status,
         "reasoningTrace": reasoning_trace,
         "ethicsChecks": ethics_checks,

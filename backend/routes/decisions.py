@@ -49,7 +49,11 @@ def verify_decision(decision_id):
             return jsonify({"error": "Forbidden"}), 403
 
         from services.gemini_governance_agent import explain_decision_trace
-        explanation_result = explain_decision_trace(decision_id)
+        explanation_result = explain_decision_trace(
+            decision_id,
+            user_id=g.user.get("userId"),
+            role=g.user.get("role", "VIEWER"),
+        )
 
         # Compute backward-compatible metrics for existing consumers
         conf = float(decision.get("confidenceScore", 0.95))
@@ -81,28 +85,36 @@ def verify_decision(decision_id):
 @login_required
 def simulate():
     try:
-        body = request.get_json(force=True)
+        body = request.get_json(force=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "Request body must be a JSON object"}), 400
         ai_system_id = body.get("aiSystemId")
         input_data = body.get("inputData")
 
         if not ai_system_id:
             return jsonify({"error": "aiSystemId is required"}), 400
 
+        if isinstance(input_data, str):
+            try:
+                import json
+                parsed_str = json.loads(input_data)
+                if not isinstance(parsed_str, dict):
+                    return jsonify({"error": "inputData JSON must decode to a non-empty object"}), 400
+                input_data = parsed_str
+            except Exception:
+                return jsonify({"error": "inputData string must be a valid JSON object"}), 400
+
+        if not isinstance(input_data, dict) or len(input_data) == 0:
+            return jsonify({"error": "inputData must be a non-empty JSON object"}), 400
+
         system = SystemModel.find_by_id(ai_system_id)
         if not system:
             return jsonify({"error": "AI System not found"}), 404
 
-        if isinstance(input_data, dict):
-            if "_auto_repair_enabled" in body and "_auto_repair_enabled" not in input_data:
-                input_data["_auto_repair_enabled"] = body["_auto_repair_enabled"]
-            if "_battle_mode" in body and "_battle_mode" not in input_data:
-                input_data["_battle_mode"] = body["_battle_mode"]
-            if "_bias_injection_probability" in body and "_bias_injection_probability" not in input_data:
-                input_data["_bias_injection_probability"] = body["_bias_injection_probability"]
-            if "_threshold_calibration" in body and "_threshold_calibration" in input_data:
-                pass
-            if "_threshold_calibration" in body and "_threshold_calibration" not in input_data:
-                input_data["_threshold_calibration"] = body["_threshold_calibration"]
+        input_data = dict(input_data)
+        for ctrl_key in ("_auto_repair_enabled", "_battle_mode", "_bias_injection_probability", "_threshold_calibration"):
+            if ctrl_key in body and ctrl_key not in input_data:
+                input_data[ctrl_key] = body[ctrl_key]
 
         sim_result = cdt_simulate(ai_system_id, system["domain"], input_data)
 
@@ -154,8 +166,10 @@ def simulate():
             daemon=True,
         ).start()
 
-        # Invalidate Redis cache
-        cache_delete("analytics:summary")
+        # Invalidate Redis cache (global and per-user)
+        cache_delete("analytics:summary:all")
+        if g.user.get("userId"):
+            cache_delete(f"analytics:summary:{g.user.get('userId')}")
         cache_delete("analytics:metrics")
 
         # Build response matching original shape with JSON-safe serialized subdocuments
@@ -182,8 +196,13 @@ def simulate():
 @login_required
 def list_decisions():
     try:
-        page = int(request.args.get("page", 1))
-        limit = int(request.args.get("limit", 10))
+        try:
+            page = int(request.args.get("page", 1))
+            limit = int(request.args.get("limit", 10))
+        except (ValueError, TypeError):
+            return jsonify({"error": "page and limit must be integers"}), 400
+        if page < 1 or limit < 1 or limit > 100:
+            return jsonify({"error": "page must be >= 1 and limit must be between 1 and 100"}), 400
         system_id = request.args.get("systemId") or request.args.get("aiSystemId")
         status = request.args.get("status")
         date_from = request.args.get("dateFrom")
@@ -288,7 +307,13 @@ def get_trace(decision_id):
 @require_role(["ADMIN", "AUDITOR"])
 def flag_decision(decision_id):
     try:
+        try:
+            ObjectId(decision_id)
+        except Exception:
+            return jsonify({"error": "Invalid decision ID"}), 400
         decision = DecisionModel.update_status(decision_id, "FLAGGED")
+        if not decision:
+            return jsonify({"error": "Decision not found"}), 404
         return jsonify(serialize_doc(decision))
     except Exception:
         return jsonify({"error": "Internal server error"}), 500

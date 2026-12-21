@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 
-VALID_DOMAINS = ["healthcare", "finance", "defense", "industrial", "logistics", "cybersecurity"]
+VALID_DOMAINS = ["finance", "healthcare", "industrial"]
 
 
 def collection():

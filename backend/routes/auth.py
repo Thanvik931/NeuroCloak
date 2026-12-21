@@ -31,10 +31,10 @@ def register():
 
         if not email or len(email) > 255 or not EMAIL_REGEX.match(email):
             return jsonify({"error": "Valid email address is required"}), 400
-        if len(password) < 6:
-            return jsonify({"error": "Password must be at least 6 characters"}), 400
-        if len(password) > 128:
-            return jsonify({"error": "Password cannot exceed 128 characters"}), 400
+        if len(password) < 8:
+            return jsonify({"error": "Password must be at least 8 characters"}), 400
+        if len(password.encode("utf-8")) > 72:
+            return jsonify({"error": "Password cannot exceed 72 UTF-8 bytes"}), 400
 
         existing = UserModel.find_by_email(email)
         if existing:
@@ -51,6 +51,7 @@ def register():
             {
                 "userId": str(user["_id"]),
                 "role": user["role"],
+                "tokenVersion": user.get("tokenVersion", 0),
                 "exp": exp_time,
                 "iat": datetime.now(timezone.utc),
             },
@@ -83,7 +84,7 @@ def login():
 
         if not email or not password:
             return jsonify({"error": "Email and password are required"}), 400
-        if len(password) > 128:
+        if len(password.encode("utf-8")) > 72:
             return jsonify({"error": "Invalid credentials"}), 401
 
         user = UserModel.find_by_email(email)
@@ -98,6 +99,7 @@ def login():
             {
                 "userId": str(user["_id"]),
                 "role": user["role"],
+                "tokenVersion": user.get("tokenVersion", 0),
                 "exp": exp_time,
                 "iat": datetime.now(timezone.utc),
             },

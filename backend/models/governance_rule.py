@@ -18,11 +18,15 @@ def ensure_indexes():
 
 
 def create(data: dict) -> dict:
+    category = str(data.get("category", "")).strip().lower()
+    if category not in VALID_CATEGORIES:
+        raise ValueError(f"Invalid rule category '{category}'. Expected one of {VALID_CATEGORIES}")
     doc = {
         "aiSystemId": ObjectId(data["aiSystemId"]) if isinstance(data["aiSystemId"], str) else data["aiSystemId"],
         "name": data["name"],
         "description": data.get("description", ""),
-        "category": data["category"],
+        "category": category,
+        "condition": data.get("condition"),
         "isActive": data.get("isActive", True),
         "createdAt": datetime.now(timezone.utc),
         "updatedAt": datetime.now(timezone.utc),

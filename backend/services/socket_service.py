@@ -1,23 +1,35 @@
-"""Socket.io service using Flask-SocketIO with strict JWT authentication and room isolation."""
+"""Socket.io service using Flask-SocketIO with strict JWT, origin, and room isolation."""
 
+import re
+from flask import current_app
 from flask_socketio import SocketIO, join_room
 import jwt as pyjwt
 from config import Config
+from models import user as UserModel
 
-socketio = SocketIO(cors_allowed_origins="*", async_mode="eventlet")
+SOCKET_CORS_ORIGINS = [
+    re.compile(r"^https://.*\.vercel\.app$"),
+    re.compile(r"^https://.*\.onrender\.com$"),
+    re.compile(r"^https://.*\.neurocloak\.ai$"),
+    re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"),
+    "https://neuro-cloak.vercel.app",
+    "https://neurocloak.vercel.app",
+    "https://neurocloak.ai",
+    "https://www.neurocloak.ai",
+]
+if Config.FRONTEND_URL and Config.FRONTEND_URL not in SOCKET_CORS_ORIGINS:
+    SOCKET_CORS_ORIGINS.append(Config.FRONTEND_URL)
+
+socketio = SocketIO(cors_allowed_origins=SOCKET_CORS_ORIGINS, async_mode="eventlet")
 
 
 @socketio.on("connect")
 def handle_connect(auth=None):
-    """Authenticate socket connections strictly with verified HS256 JWTs and join scoped rooms."""
+    """Authenticate socket connections strictly via handshake auth payload (no query-string fallback)."""
     from flask import request as flask_request
 
-    token = None
-    if auth and isinstance(auth, dict):
-        token = auth.get("token")
-    if not token:
-        token = flask_request.args.get("token")
-    if not token:
+    token = auth.get("token") if isinstance(auth, dict) else None
+    if not token or not isinstance(token, str):
         return False
 
     try:
@@ -25,13 +37,24 @@ def handle_connect(auth=None):
         user_id = decoded.get("userId")
         if not user_id:
             return False
-        role = decoded.get("role", "VIEWER")
+
+        user_doc = UserModel.find_by_id(user_id)
+        if user_doc is not None:
+            if decoded.get("tokenVersion", 0) != user_doc.get("tokenVersion", 0):
+                return False
+            role = user_doc.get("role", "VIEWER")
+            resolved_id = str(user_doc["_id"])
+        elif current_app and current_app.config.get("TESTING"):
+            role = decoded.get("role", "VIEWER")
+            resolved_id = str(user_id)
+        else:
+            return False
+
         try:
-            join_room(str(user_id))
+            join_room(resolved_id)
             if role in ("ADMIN", "AUDITOR"):
                 join_room("admins")
         except Exception:
-            # Test request contexts without an active SocketIO server sid do not have room state
             pass
         sid = getattr(flask_request, "sid", "unknown")
         print(f"Client connected: {sid}")

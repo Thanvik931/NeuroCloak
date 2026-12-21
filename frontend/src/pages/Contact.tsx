@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import PublicNavbar from '../components/layout/PublicNavbar';
 import PublicFooter from '../components/layout/PublicFooter';
+import { apiClient } from '../api/client';
 
 export const Contact: React.FC = () => {
   const [formData, setFormData] = useState({
@@ -10,18 +11,26 @@ export const Contact: React.FC = () => {
     message: '',
   });
   const [submitted, setSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name || !formData.email || !formData.message) return;
 
-    fetch('/api/contact', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(formData),
-    }).catch(() => {});
-
-    setSubmitted(true);
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await apiClient('/contact', {
+        method: 'POST',
+        body: JSON.stringify(formData),
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to submit inquiry.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -85,8 +94,13 @@ export const Contact: React.FC = () => {
                   className="input-field"
                 />
               </div>
-              <button type="submit" className="btn-primary">
-                Send message
+              {error && (
+                <div className="p-3 rounded border border-[#B3261E]/40 bg-[#B3261E]/10 text-xs text-[#B3261E]">
+                  {error}
+                </div>
+              )}
+              <button type="submit" disabled={isSubmitting} className="btn-primary disabled:opacity-50">
+                {isSubmitting ? 'Sending...' : 'Send message'}
               </button>
             </form>
           )}

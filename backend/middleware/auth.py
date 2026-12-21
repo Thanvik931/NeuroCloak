@@ -1,26 +1,42 @@
 """Authentication middleware.
 
-Provides ``login_required`` and ``require_role`` decorators that strictly
-verify signed HS256 internal JWT tokens. Unverified tokens are always rejected.
+Strictly verifies HS256 internal JWTs and resolves live user roles from MongoDB
+so role changes or account removals take effect immediately.
 """
 
 from functools import wraps
-from flask import request, jsonify, g
+from flask import request, jsonify, g, current_app
 import jwt as pyjwt
 from config import Config
+from models import user as UserModel
 
 
 def _extract_user_from_token(token: str) -> dict | None:
-    """Verify the HS256 bearer token and return user info, or None if invalid."""
+    """Verify the HS256 bearer token and load current user/role from DB."""
     try:
         decoded = pyjwt.decode(token, Config.JWT_SECRET, algorithms=["HS256"])
         user_id = decoded.get("userId")
         if not user_id:
             return None
-        return {
-            "userId": str(user_id),
-            "role": decoded.get("role", "VIEWER"),
-        }
+
+        user_doc = UserModel.find_by_id(user_id)
+        if user_doc is not None:
+            token_version = decoded.get("tokenVersion", 0)
+            if token_version != user_doc.get("tokenVersion", 0):
+                return None
+            return {
+                "userId": str(user_doc["_id"]),
+                "email": user_doc.get("email"),
+                "role": user_doc.get("role", "VIEWER"),
+            }
+
+        # Synthetic test fixtures (non-ObjectId userIds) are allowed only when TESTING=True
+        if current_app and current_app.config.get("TESTING"):
+            return {
+                "userId": str(user_id),
+                "role": decoded.get("role", "VIEWER"),
+            }
+        return None
     except (pyjwt.InvalidTokenError, KeyError, TypeError):
         return None
 

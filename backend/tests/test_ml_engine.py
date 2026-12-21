@@ -69,10 +69,17 @@ def test_good_case_beats_bad_case_in_every_domain():
     assert ind_good > ind_bad
 
 
-def test_industrial_cdt_verdict_direction():
+def test_industrial_cdt_verdict_direction(flask_app):
     """Healthy industrial telemetry must be APPROVED and failing telemetry must be BLOCKED."""
-    healthy = cdt_simulate("sys-ind", "industrial", {"sensor_temp": 80, "vibration_freq": 55, "pressure_psi": 110})
-    failing = cdt_simulate("sys-ind", "industrial", {"sensor_temp": 125, "vibration_freq": 85, "pressure_psi": 170})
+    from lib.mongodb import get_db
+
+    db = get_db()
+    ind_sys = db["aisystems"].find_one({"domain": "industrial"})
+    assert ind_sys is not None
+    ind_id = str(ind_sys["_id"])
+
+    healthy = cdt_simulate(ind_id, "industrial", {"sensor_temp": 80, "vibration_freq": 55, "pressure_psi": 110})
+    failing = cdt_simulate(ind_id, "industrial", {"sensor_temp": 125, "vibration_freq": 85, "pressure_psi": 170})
     assert healthy["status"] == "APPROVED"
     assert failing["status"] == "BLOCKED"
 
@@ -115,16 +122,119 @@ def test_logistic_regression_coefficient_attributions():
     assert "delta" in attrs[0]
 
 
-def test_cdt_uses_cost_optimal_finance_threshold():
+def test_cdt_uses_cost_optimal_finance_threshold(flask_app):
     """CDT simulator applies the empirical 5:1 cost-optimal finance threshold from benchmarks."""
+    from lib.mongodb import get_db
+
+    db = get_db()
+    fin_sys = db["aisystems"].find_one({"domain": "finance"})
+    assert fin_sys is not None
+    fin_id = str(fin_sys["_id"])
+
     benchmarks = load_empirical_benchmarks()
     fin_meta = benchmarks["models"]["finance"]
     expected_cost_thresh = fin_meta["cost_optimal_threshold"]
 
-    res = cdt_simulate("test-sys-01", "finance", {
+    res = cdt_simulate(fin_id, "finance", {
         "age": 27,
         "credit_amount": 3500,
         "duration_months": 18,
     })
     assert res["appliedThreshold"] == pytest.approx(expected_cost_thresh, abs=1e-4)
     assert all(f["biasType"] != "distributional_shift" for f in res["biasFlags"])
+    assert all(f["corrected"] is False for f in res["biasFlags"])
+
+
+def test_cdt_fails_closed_when_no_active_rules(flask_app):
+    """Simulation on a system with zero persisted governance rules must fail closed."""
+    from bson import ObjectId
+
+    res = cdt_simulate(str(ObjectId()), "finance", {
+        "checking_account_status": ">= 200",
+        "history": "clean",
+        "credit_amount": 1000,
+        "duration_months": 6,
+    })
+    assert res["status"] == "FLAGGED"
+    assert res["governanceStatus"] == "NO_ACTIVE_GOVERNANCE_RULES"
+    assert res["ethicsChecks"] == []
+    assert res["ethicalComplianceRate"] == 0.0
+
+    bad_id_res = cdt_simulate("not-an-objectid", "finance", {
+        "checking_account_status": ">= 200",
+        "history": "clean",
+        "credit_amount": 1000,
+        "duration_months": 6,
+    })
+    assert bad_id_res["status"] == "FLAGGED"
+    assert bad_id_res["governanceStatus"] == "GOVERNANCE_RULE_LOOKUP_FAILED"
+
+
+def test_cdt_unknown_rule_category_and_structured_condition(flask_app):
+    """Unknown categories fail closed; structured condition predicates evaluate directly against input."""
+    from datetime import datetime, timezone
+    from lib.mongodb import get_db
+
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    sys_res = db["aisystems"].insert_one({
+        "name": "Rule Evaluation Test System",
+        "domain": "finance",
+        "isActive": True,
+        "createdAt": now,
+        "updatedAt": now,
+    })
+    sys_oid = sys_res.inserted_id
+    sys_id = str(sys_oid)
+
+    db["governancerules"].insert_one({
+        "aiSystemId": sys_oid,
+        "name": "Loan Cap Check",
+        "description": "Reject loans over 10000",
+        "category": "legal",
+        "severity": "HIGH",
+        "isActive": True,
+        "weight": 0.25,
+        "condition": {"field": "credit_amount", "operator": "lte", "value": 10000},
+        "createdAt": now,
+        "updatedAt": now,
+    })
+
+    # Structured condition fails when credit_amount > 10000
+    fail_res = cdt_simulate(sys_id, "finance", {"credit_amount": 15000, "duration_months": 12})
+    assert fail_res["ethicsChecks"][0]["passed"] is False
+
+    # Add unknown category rule -> fails closed even if previously approved
+    mystery_res = db["governancerules"].insert_one({
+        "aiSystemId": sys_oid,
+        "name": "Mystery Category Rule",
+        "description": "Should fail closed",
+        "category": "unsupported_cat",
+        "severity": "HIGH",
+        "isActive": True,
+        "weight": 0.25,
+        "createdAt": now,
+        "updatedAt": now,
+    })
+    unknown_res = cdt_simulate(sys_id, "finance", {"credit_amount": 1000, "duration_months": 6})
+    mystery_check = next(c for c in unknown_res["ethicsChecks"] if c["ruleId"] == mystery_res.inserted_id)
+    assert mystery_check["passed"] is False
+
+
+def test_cdt_input_and_control_validation(flask_app):
+    """CDT simulator rejects non-dict/empty inputs and out-of-range control parameters."""
+    from lib.mongodb import get_db
+
+    db = get_db()
+    fin_id = str(db["aisystems"].find_one({"domain": "finance"})["_id"])
+
+    with pytest.raises(ValueError):
+        cdt_simulate(fin_id, "finance", {})
+    with pytest.raises(ValueError):
+        cdt_simulate(fin_id, "finance", ["invalid"])  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        cdt_simulate(fin_id, "finance", {"credit_amount": 1000, "_threshold_calibration": 1.5})
+    with pytest.raises(ValueError):
+        cdt_simulate(fin_id, "finance", {"credit_amount": 1000, "_threshold_calibration": True})
+    with pytest.raises(ValueError):
+        cdt_simulate(fin_id, "finance", {"credit_amount": 1000, "_bias_injection_probability": -0.1})

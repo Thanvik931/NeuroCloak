@@ -65,7 +65,7 @@ def submit_contact():
             "message": message,
             "recipientEmail": TARGET_EMAIL,
             "recipientPhone": TARGET_PHONE,
-            "status": "DELIVERED",
+            "status": "LOGGED",
             "createdAt": now,
         }
 
@@ -87,7 +87,8 @@ def submit_contact():
         whatsapp_url = f"https://wa.me/{TARGET_PHONE_INTL.replace('+', '')}?text={urllib.parse.quote(formatted_text)}"
 
         return jsonify({
-            "message": "Contact message received and logged successfully",
+            "message": "Contact inquiry logged (automated email/WhatsApp delivery is not enabled; use mailtoUrl or whatsappUrl if needed).",
+            "status": "LOGGED",
             "id": str(result.inserted_id),
             "mailtoUrl": mailto_url,
             "whatsappUrl": whatsapp_url,

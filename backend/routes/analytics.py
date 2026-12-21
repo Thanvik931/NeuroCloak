@@ -124,6 +124,31 @@ def metrics():
 @login_required
 def bias_types():
     try:
+        system_id = request.args.get("systemId")
+        is_priv = g.user.get("role") in ("ADMIN", "AUDITOR")
+
+        dec_query: dict = {}
+        if not is_priv:
+            dec_query["userId"] = g.user.get("userId")
+        if system_id:
+            dec_query["aiSystemId"] = ObjectId(system_id)
+
+        if dec_query:
+            allowed_ids = [d["_id"] for d in DecisionModel.collection().find(dec_query)]
+            if not allowed_ids:
+                return jsonify({"distribution": []})
+            # Group in Python cleanly to ensure compatibility across PyMongo and offline test DB
+            flags = BiasFlagModel.find_by_decisions(allowed_ids)
+            counts: dict[str, int] = {}
+            for f in flags:
+                bt = f.get("biasType", "unknown")
+                counts[bt] = counts.get(bt, 0) + 1
+            distribution = [
+                {"type": k, "count": v}
+                for k, v in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+            ]
+            return jsonify({"distribution": distribution})
+
         pipeline = [
             {"$group": {"_id": "$biasType", "count": {"$sum": 1}}},
             {"$sort": {"count": -1}},

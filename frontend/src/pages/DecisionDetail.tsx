@@ -140,7 +140,7 @@ export default function DecisionDetail() {
           </div>
         </div>
         <div>
-          <div className="text-xs text-[#52606D]">Test disparity change</div>
+          <div className="text-xs text-[#52606D]">Held-out benchmark disparity (static)</div>
           <div className="text-base font-semibold text-[#17202A] mt-0.5">
             {decision.disparityReduction !== undefined && decision.disparityReduction !== null
               ? `${decision.disparityReduction >= 0 ? '+' : ''}${decision.disparityReduction.toFixed(2)}%`

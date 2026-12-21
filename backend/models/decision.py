@@ -61,8 +61,10 @@ def find_by_id(decision_id) -> dict | None:
         return None
 
 
-def find_by_system(system_id, exclude_id=None, sort_dir=-1, limit=20) -> list[dict]:
-    query = {"aiSystemId": ObjectId(system_id) if isinstance(system_id, str) else system_id}
+def find_by_system(system_id, exclude_id=None, sort_dir=-1, limit=20, user_id=None) -> list[dict]:
+    query: dict = {"aiSystemId": ObjectId(system_id) if isinstance(system_id, str) else system_id}
+    if user_id is not None:
+        query["userId"] = user_id
     if exclude_id:
         query["_id"] = {"$ne": ObjectId(exclude_id) if isinstance(exclude_id, str) else exclude_id}
     return list(

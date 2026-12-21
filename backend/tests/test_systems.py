@@ -129,3 +129,64 @@ def test_text_parse_and_simulate_good_vs_risky_and_invalid_input(client, viewer_
         json={"aiSystemId": finance_sys["id"], "inputData": {"checking": "banana"}},
     )
     assert bad_cat.status_code == 400
+
+
+def test_second_audit_bug_and_deployment_fixes(client, admin_headers, viewer_headers):
+    """Covers unsupported domains, rule validation, empty inputs, 404 flags, pagination, contact status, and startup init."""
+    # BUG-01: Unsupported domain rejected with 400
+    bad_dom = client.post(
+        "/api/systems/",
+        headers=admin_headers,
+        json={"name": "Bad Domain Sys", "domain": "robotics"},
+    )
+    assert bad_dom.status_code == 400
+
+    sys_res = client.get("/api/systems/", headers=viewer_headers)
+    finance_sys = next(s for s in sys_res.get_json()["data"] if s["domain"] == "finance")
+
+    # BUG-05: Invalid governance rule category rejected with 400
+    bad_rule = client.post(
+        f"/api/systems/{finance_sys['id']}/rules",
+        headers=admin_headers,
+        json={"name": "Bad Rule", "category": "bogus", "description": "test"},
+    )
+    assert bad_rule.status_code == 400
+
+    # BUG-02/03: Empty, list, or scalar inputData rejected with 400
+    for bad_input in ({}, [], "scalar", 42):
+        res = client.post(
+            "/api/decisions/simulate",
+            headers=viewer_headers,
+            json={"aiSystemId": finance_sys["id"], "inputData": bad_input},
+        )
+        assert res.status_code == 400
+
+    # BUG-08: Missing target returns 404; malformed ID returns 400
+    assert client.patch("/api/decisions/000000000000000000000000/flag", headers=admin_headers, json={"flag": True}).status_code == 404
+    assert client.patch("/api/decisions/not-an-oid/flag", headers=admin_headers, json={"flag": True}).status_code == 400
+    assert client.patch("/api/anomalies/000000000000000000000000/resolve", headers=admin_headers).status_code == 404
+    assert client.patch("/api/anomalies/not-an-oid/resolve", headers=admin_headers).status_code == 400
+
+    # BUG-09: Invalid pagination bounds rejected with 400
+    assert client.get("/api/decisions?page=0&limit=10", headers=viewer_headers).status_code == 400
+    assert client.get("/api/decisions?page=1&limit=500", headers=viewer_headers).status_code == 400
+    assert client.get("/api/systems/?page=abc", headers=viewer_headers).status_code == 400
+
+    # BUG-10: Contact returns honest LOGGED status
+    contact_res = client.post(
+        "/api/contact",
+        json={"name": "Auditor", "email": "auditor@example.com", "message": "Hello"},
+    )
+    assert contact_res.status_code == 201
+    assert contact_res.get_json()["status"] == "LOGGED"
+
+    # DEP-01: ensure_startup_initialized invokes DB setup & indexes idempotently
+    from unittest.mock import patch
+    import app as app_mod
+
+    app_mod._initialized = False
+    with patch.object(app_mod, "connect_mongodb") as mock_conn, patch.object(app_mod, "_ensure_indexes") as mock_idx:
+        app_mod.ensure_startup_initialized()
+        app_mod.ensure_startup_initialized()  # second call is a no-op
+        assert mock_conn.call_count == 1
+        assert mock_idx.call_count == 1

@@ -1,13 +1,4 @@
-"""Systems routes – replaces routes/systems.ts.
-
-GET    /api/systems
-POST   /api/systems
-GET    /api/systems/:id
-PATCH  /api/systems/:id
-GET    /api/systems/:id/rules
-POST   /api/systems/:id/rules
-GET    /api/systems/:id/health
-"""
+"""Systems routes with domain/rule validation, pagination bounds, and scoped health."""
 
 from flask import Blueprint, request, jsonify, g
 from bson import ObjectId
@@ -22,13 +13,25 @@ from services.health_score import calculate_health_score
 bp = Blueprint("systems", __name__, url_prefix="/api/systems")
 
 
+def _parse_pagination():
+    try:
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 10))
+    except (ValueError, TypeError):
+        return None, None, "page and limit must be integers"
+    if page < 1 or limit < 1 or limit > 100:
+        return None, None, "page must be >= 1 and limit must be between 1 and 100"
+    return page, limit, None
+
+
 @bp.route("", methods=["GET"], strict_slashes=False)
 @bp.route("/", methods=["GET"], strict_slashes=False)
 @login_required
 def list_systems():
     try:
-        page = int(request.args.get("page", 1))
-        limit = int(request.args.get("limit", 10))
+        page, limit, err = _parse_pagination()
+        if err:
+            return jsonify({"error": err}), 400
         systems, total = SystemModel.find_active(page, limit)
         return jsonify({
             "data": serialize_docs(systems),
@@ -51,11 +54,20 @@ def list_systems():
 def create_system():
     try:
         body = request.get_json(force=True) or {}
-        if not body.get("name") or not body.get("domain"):
+        name = (body.get("name") or "").strip()
+        domain = (body.get("domain") or "").strip().lower()
+        if not name or not domain:
             return jsonify({"error": "System name and domain are required"}), 400
-        system = SystemModel.create(body)
+        if domain not in SystemModel.VALID_DOMAINS:
+            return jsonify({
+                "error": f"Unsupported domain '{domain}'. Supported domains: {SystemModel.VALID_DOMAINS}"
+            }), 400
+        payload = dict(body)
+        payload["name"] = name
+        payload["domain"] = domain
+        system = SystemModel.create(payload)
         return jsonify(serialize_doc(system)), 201
-    except Exception as e:
+    except Exception:
         return jsonify({"error": "Internal server error"}), 500
 
 
@@ -79,11 +91,16 @@ def get_system(system_id):
 @require_role(["ADMIN"])
 def update_system(system_id):
     try:
-        body = request.get_json(force=True)
+        body = request.get_json(force=True) or {}
         updates = {}
-        for key in ["name", "domain", "description", "isActive",
-                     "accuracy", "precision", "recall", "fairnessScore",
-                     "trainingDatasetSize"]:
+        if "domain" in body:
+            dom = str(body["domain"]).strip().lower()
+            if dom not in SystemModel.VALID_DOMAINS:
+                return jsonify({"error": f"Unsupported domain '{dom}'"}), 400
+            updates["domain"] = dom
+        for key in ["name", "description", "isActive",
+                    "accuracy", "precision", "recall", "fairnessScore",
+                    "trainingDatasetSize"]:
             if key in body:
                 updates[key] = body[key]
 
@@ -110,14 +127,39 @@ def get_rules(system_id):
 @require_role(["ADMIN"])
 def create_rule(system_id):
     try:
-        body = request.get_json(force=True)
+        system = SystemModel.find_by_id(system_id)
+        if not system:
+            return jsonify({"error": "System not found"}), 404
+
+        body = request.get_json(force=True) or {}
+        name = (body.get("name") or "").strip()
+        category = (body.get("category") or "").strip().lower()
+        condition = body.get("condition")
+
+        if not name or not category:
+            return jsonify({"error": "Rule name and category are required"}), 400
+        if category not in GovModel.VALID_CATEGORIES:
+            return jsonify({
+                "error": f"Invalid rule category '{category}'. Allowed: {GovModel.VALID_CATEGORIES}"
+            }), 400
+        if condition is not None:
+            if not isinstance(condition, dict) or not {"field", "op", "value"}.issubset(condition.keys()):
+                return jsonify({
+                    "error": "Rule condition must be an object with keys: field, op, value"
+                }), 400
+            if condition.get("op") not in ("<", "<=", ">", ">=", "==", "!="):
+                return jsonify({"error": "Rule condition op must be one of <, <=, >, >=, ==, !="}), 400
+
         rule = GovModel.create({
             "aiSystemId": system_id,
-            "name": body["name"],
-            "description": body.get("description", ""),
-            "category": body["category"],
+            "name": name,
+            "description": (body.get("description") or "").strip(),
+            "category": category,
+            "condition": condition,
         })
         return jsonify(serialize_doc(rule)), 201
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception:
         return jsonify({"error": "Internal server error"}), 500
 
@@ -126,7 +168,9 @@ def create_rule(system_id):
 @login_required
 def get_health(system_id):
     try:
-        decisions = DecisionModel.find_by_system(system_id, limit=50)
+        is_priv = g.user.get("role") in ("ADMIN", "AUDITOR")
+        scoped_user_id = None if is_priv else g.user.get("userId")
+        decisions = DecisionModel.find_by_system(system_id, limit=50, user_id=scoped_user_id)
         if not decisions:
             return jsonify({"score": 0, "grade": "Needs Data", "trend": "stable", "metrics": None})
 
