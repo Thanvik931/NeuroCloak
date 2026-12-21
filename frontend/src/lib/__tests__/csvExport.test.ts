@@ -53,17 +53,16 @@ describe('CSV Export Engine', () => {
         },
       ];
 
-      const createElementSpy = vi.spyOn(document, 'createElement');
       const clickSpy = vi.fn();
-
-      createElementSpy.mockReturnValue({
+      const mockAnchor = {
         setAttribute: vi.fn(),
         style: {},
         click: clickSpy,
-      } as any);
+      } as unknown as HTMLAnchorElement;
 
-      vi.spyOn(document.body, 'appendChild').mockImplementation(() => ({} as any));
-      vi.spyOn(document.body, 'removeChild').mockImplementation(() => ({} as any));
+      vi.spyOn(document, 'createElement').mockReturnValue(mockAnchor);
+      vi.spyOn(document.body, 'appendChild').mockImplementation(() => mockAnchor);
+      vi.spyOn(document.body, 'removeChild').mockImplementation(() => mockAnchor);
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-url');
       vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
@@ -77,30 +76,32 @@ describe('CSV Export Engine', () => {
       const mockBenchmarks = {
         models: {
           finance: {
-            model_name: 'RandomForestClassifier',
-            dataset: 'German Credit UCI (N=1,000)',
+            model_name: 'LogisticRegression',
+            dataset_name: 'German Credit UCI (N=1,000)',
             test_sample_count: 200,
-            accuracy: 78.5,
-            precision: 81.2,
-            recall: 75.4,
-            f1_score: 0.782,
-            roc_auc: 0.824,
-            baseline_disparity_pct: 18.2,
-            repaired_disparity_pct: 4.1,
-            disparity_reduction_delta: '+29.86%',
-            calibrated_threshold_theta: 0.491,
+            accuracy: 71.5,
+            precision: 90.12,
+            recall: 52.14,
+            f1_score: 0.6606,
+            roc_auc: 0.7523,
+            baseline_disparity_pct: 8.06,
+            repaired_disparity_pct: 19.79,
+            disparity_reduction_pct: -145.53,
+            calibrated_thresholds: { protected: 0.8, privileged: 0.8 },
           },
         },
       };
 
       const clickSpy = vi.fn();
-      vi.spyOn(document, 'createElement').mockReturnValue({
+      const mockAnchor = {
         setAttribute: vi.fn(),
         style: {},
         click: clickSpy,
-      } as any);
-      vi.spyOn(document.body, 'appendChild').mockImplementation(() => ({} as any));
-      vi.spyOn(document.body, 'removeChild').mockImplementation(() => ({} as any));
+      } as unknown as HTMLAnchorElement;
+
+      vi.spyOn(document, 'createElement').mockReturnValue(mockAnchor);
+      vi.spyOn(document.body, 'appendChild').mockImplementation(() => mockAnchor);
+      vi.spyOn(document.body, 'removeChild').mockImplementation(() => mockAnchor);
       vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-analytics');
       vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 

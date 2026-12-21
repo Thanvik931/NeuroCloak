@@ -4,206 +4,89 @@
 
 @layer base {
   body {
-    @apply bg-[#070d1f] text-slate-200 font-sans antialiased selection:bg-primary/20 selection:text-primary transition-colors duration-200 min-h-screen;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #070d1f;
-    background-image: 
-      radial-gradient(circle at 50% 0%, rgba(78, 222, 163, 0.08) 0%, transparent 60%),
-      radial-gradient(circle at 90% 20%, rgba(76, 215, 246, 0.05) 0%, transparent 50%),
-      linear-gradient(rgba(60, 74, 66, 0.08) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(60, 74, 66, 0.08) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
-  }
-
-  html.light body,
-  html.light #root,
-  body.light {
-    background-color: #F8FAFC !important;
-    background-image: none !important;
-    color: #0F172A !important;
+    background-color: #FFFFFF;
+    color: #17202A;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
   }
 }
 
-.hud-edge-glow {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 32px -4px rgba(7, 13, 31, 0.85);
-}
-
-.pulse-dot {
-  animation: tactical-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes tactical-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.85); }
-}
-
-
-/* ==========================================
-   GLOBAL LIGHT MODE STYLES & OVERRIDES
-   ========================================== */
-
-/* 1. Page Backgrounds & Main Wrappers */
-html.light .min-h-screen,
-html.light [class*="bg-[#0F172A]"],
-html.light [class*="bg-[#0B0F19]"],
-html.light [class*="bg-[#090D16]"],
-html.light [class*="bg-[#0B132B]"],
-html.light .bg-dark-bg,
-html.light .bg-dark-sidebar {
-  background-color: #F8FAFC !important;
-  color: #0F172A !important;
-}
-
-/* 2. Cards, Containers, Modals, Boards */
-html.light .glass-panel,
-html.light [class*="bg-slate-900"],
-html.light [class*="bg-slate-950"],
-html.light [class*="bg-[#1E293B]"],
-html.light [class*="bg-slate-800"] {
-  background-color: #FFFFFF !important;
-  border-color: #E2E8F0 !important;
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
-}
-
-/* 3. Borders */
-html.light [class*="border-slate-800"],
-html.light [class*="border-slate-700"],
-html.light [class*="border-slate-600"],
-html.light .border-dark-border {
-  border-color: #E2E8F0 !important;
-}
-
-/* 4. Text Colors for Light Mode Readability */
-html.light h1,
-html.light h2,
-html.light h3,
-html.light h4,
-html.light h5,
-html.light h6 {
-  color: #0F172A !important;
-}
-
-html.light p,
-html.light span,
-html.light div,
-html.light td,
-html.light th,
-html.light label {
-  color: #334155;
-}
-
-html.light .text-slate-200,
-html.light .text-slate-300 {
-  color: #334155 !important;
-}
-
-html.light .text-slate-400,
-html.light .text-slate-500 {
-  color: #64748B !important;
-}
-
-/* 5. FIX BUTTONS & BADGES: Keep white text crisp on solid colored buttons! */
-html.light .bg-primary,
-html.light .btn-primary,
-html.light .bg-primary-hover,
-html.light button.bg-primary,
-html.light a.bg-primary,
-html.light .bg-blue-600,
-html.light .bg-emerald-600,
-html.light .bg-red-600,
-html.light .bg-indigo-600,
-html.light .bg-emerald-500,
-html.light .bg-rose-500 {
-  color: #FFFFFF !important;
-}
-
-html.light .bg-primary *,
-html.light .btn-primary *,
-html.light button.bg-primary *,
-html.light a.bg-primary * {
-  color: #FFFFFF !important;
-}
-
-/* 6. Headers & Navigation */
-html.light header {
-  background-color: rgba(255, 255, 255, 0.95) !important;
-  border-color: #E2E8F0 !important;
-}
-
-html.light header .text-white,
-html.light header span.font-bold {
-  color: #0F172A !important;
-}
-
-html.light nav[class*="bg-slate-900"] {
-  background-color: #F1F5F9 !important;
-  border-color: #E2E8F0 !important;
-}
-
-html.light nav a {
-  color: #475569 !important;
-}
-
-html.light nav a.bg-primary {
-  background-color: #2563EB !important;
-  color: #FFFFFF !important;
-}
-
-/* 7. Input Fields & Form Controls */
 .input-field {
-  @apply w-full px-4 py-2.5 bg-[#0F172A] border border-dark-border rounded-lg 
-         focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all
-         text-white placeholder-slate-500;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  background-color: #FFFFFF;
+  border: 1px solid #D5DAE1;
+  border-radius: 4px;
+  color: #17202A;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease;
 }
 
-html.light .input-field,
-html.light input[type="text"],
-html.light input[type="email"],
-html.light input[type="password"],
-html.light select,
-html.light textarea {
-  background-color: #FFFFFF !important;
-  border-color: #CBD5E1 !important;
-  color: #0F172A !important;
+.input-field:focus {
+  border-color: #2447B3;
 }
 
-html.light input::placeholder,
-html.light textarea::placeholder {
-  color: #94A3B8 !important;
+.input-field::placeholder {
+  color: #7B8794;
 }
 
 .btn-primary {
-  @apply w-full flex justify-center py-2.5 px-4 rounded-lg shadow-sm text-sm font-medium 
-         text-white bg-primary hover:bg-primary-hover focus:outline-none focus:ring-2 
-         focus:ring-offset-2 focus:ring-primary focus:ring-offset-[#0F172A]
-         transition-all transform active:scale-[0.98];
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  background-color: #2447B3;
+  color: #FFFFFF;
+  border: 1px solid #2447B3;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 0.15s ease;
 }
 
-/* Custom Scrollbar */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 10px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+.btn-primary:hover:not(:disabled) {
+  background-color: #1D3A94;
+  border-color: #1D3A94;
 }
 
-/* Fix global select dropdown visibility */
-option {
-  background-color: #0F172A;
-  color: #f8fafc;
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
-html.light option {
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
   background-color: #FFFFFF;
-  color: #0F172A;
+  color: #17202A;
+  border: 1px solid #D5DAE1;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
+.btn-secondary:hover:not(:disabled) {
+  background-color: #F3F5F7;
+  border-color: #9AA5B1;
+}
 
+.ledger-card {
+  background-color: #FFFFFF;
+  border: 1px solid #D5DAE1;
+  border-radius: 4px;
+}
+
+.ledger-panel {
+  background-color: #F3F5F7;
+  border: 1px solid #D5DAE1;
+  border-radius: 4px;
+}

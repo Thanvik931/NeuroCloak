@@ -4,9 +4,27 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { useSocketStore } from '../store/socketStore';
 
+interface DecisionEvent {
+  id?: string;
+  status?: string;
+  aiSystem?: { name?: string; domain?: string };
+  [key: string]: unknown;
+}
+
+interface DecisionsCache {
+  data: DecisionEvent[];
+  meta?: Record<string, unknown>;
+}
+
+interface SummaryCache {
+  totalDecisions: number;
+  activeFlags: number;
+  [key: string]: unknown;
+}
+
 export const useLiveFeed = () => {
   const queryClient = useQueryClient();
-  const token = useAuthStore(state => state.token);
+  const token = useAuthStore((state) => state.token);
 
   useEffect(() => {
     if (!token) {
@@ -19,7 +37,6 @@ export const useLiveFeed = () => {
       ? rawUrl.replace(/\/api\/?$/, '').replace(/\/+$/, '')
       : window.location.origin;
 
-    // Connect to Backend WebSocket server using JWT for Auth (Render supports polling + websocket)
     const socket = io(API_BASE, {
       auth: { token },
       transports: ['websocket', 'polling'],
@@ -28,7 +45,6 @@ export const useLiveFeed = () => {
     });
 
     socket.on('connect', () => {
-      console.log('[INFO] Connected to NeuroCloak LiveFeed WebSocket');
       useSocketStore.getState().setStatus('connected');
     });
 
@@ -40,32 +56,28 @@ export const useLiveFeed = () => {
       useSocketStore.getState().setStatus('disconnected');
     });
 
-    socket.on('new_decision', (decision) => {
-      
-      // Update the Recent Decisions table automatically
-      queryClient.setQueryData(['recent-decisions'], (oldData: any) => {
+    socket.on('new_decision', (decision: DecisionEvent) => {
+      queryClient.setQueryData<DecisionsCache>(['recent-decisions'], (oldData) => {
         if (!oldData) return oldData;
-        
-        // Ensure the nested structure matches our Prisma joins
-        const formattedDecision = {
-           ...decision,
-           aiSystem: decision.aiSystem || { name: 'Unknown System', domain: 'unknown' } 
+        const formattedDecision: DecisionEvent = {
+          ...decision,
+          aiSystem: decision.aiSystem || { name: 'Unknown System', domain: 'unknown' },
         };
-
         const newDecisions = [formattedDecision, ...oldData.data].slice(0, 10);
         return { ...oldData, data: newDecisions };
       });
 
-      // Update Analytics Summary metrics globally
-      queryClient.setQueryData(['analytics-summary'], (oldData: any) => {
+      queryClient.setQueryData<SummaryCache>(['analytics-summary'], (oldData) => {
         if (!oldData) return oldData;
-        return { 
-          ...oldData, 
+        return {
+          ...oldData,
           totalDecisions: oldData.totalDecisions + 1,
-          activeFlags: decision.status === 'FLAGGED' ? oldData.activeFlags + 1 : oldData.activeFlags
+          activeFlags:
+            decision.status === 'FLAGGED' || decision.status === 'BLOCKED'
+              ? oldData.activeFlags + 1
+              : oldData.activeFlags,
         };
       });
-      
     });
 
     return () => {

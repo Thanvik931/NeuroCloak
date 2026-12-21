@@ -27,6 +27,16 @@ from lib.redis_client import cache_delete
 bp = Blueprint("decisions", __name__, url_prefix="/api/decisions")
 
 
+def _is_privileged() -> bool:
+    return g.user.get("role") in ("ADMIN", "AUDITOR")
+
+
+def _can_access_decision(decision: dict) -> bool:
+    if _is_privileged():
+        return True
+    return str(decision.get("userId")) == str(g.user.get("userId"))
+
+
 # 1. Audit a decision with AI
 @bp.route("/<decision_id>/verify", methods=["POST"])
 @login_required
@@ -35,6 +45,8 @@ def verify_decision(decision_id):
         decision = DecisionModel.find_by_id(decision_id)
         if not decision:
             return jsonify({"error": "Decision not found"}), 404
+        if not _can_access_decision(decision):
+            return jsonify({"error": "Forbidden"}), 403
 
         from services.gemini_governance_agent import explain_decision_trace
         explanation_result = explain_decision_trace(decision_id)
@@ -133,7 +145,7 @@ def simulate():
         populated = serialize_doc(decision)
         populated["aiSystem"] = serialize_doc(system)
 
-        emit_event("new_decision", populated)
+        emit_event("new_decision", populated, user_id=g.user.get("userId"))
 
         # Async anomaly detection
         threading.Thread(
@@ -172,12 +184,14 @@ def list_decisions():
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 10))
-        system_id = request.args.get("systemId")
+        system_id = request.args.get("systemId") or request.args.get("aiSystemId")
         status = request.args.get("status")
         date_from = request.args.get("dateFrom")
         date_to = request.args.get("dateTo")
 
         filter_dict: dict = {}
+        if not _is_privileged():
+            filter_dict["userId"] = g.user.get("userId")
         if system_id:
             filter_dict["aiSystemId"] = ObjectId(system_id)
         if status:
@@ -198,7 +212,7 @@ def list_decisions():
         for d in decisions_raw:
             doc = serialize_doc(d)
             sys_info = SystemModel.find_by_id(d.get("aiSystemId"))
-            doc["aiSystem"] = serialize_doc(sys_info) if sys_info else d.get("aiSystemId")
+            doc["aiSystem"] = serialize_doc(sys_info) if sys_info else str(d.get("aiSystemId"))
             decisions.append(doc)
 
         return jsonify({
@@ -223,6 +237,8 @@ def get_decision(decision_id):
         decision = DecisionModel.find_by_id(decision_id)
         if not decision:
             return jsonify({"error": "Decision not found"}), 404
+        if not _can_access_decision(decision):
+            return jsonify({"error": "Forbidden"}), 403
 
         sys_info = SystemModel.find_by_id(decision.get("aiSystemId"))
         reasoning_steps = StepModel.find_by_decision(decision_id)
@@ -235,7 +251,7 @@ def get_decision(decision_id):
         for e in ethics_raw:
             ec = serialize_doc(e)
             rule = GovModel.collection().find_one({"_id": e.get("ruleId")})
-            ec["rule"] = serialize_doc(rule) if rule else e.get("ruleId")
+            ec["rule"] = serialize_doc(rule) if rule else {"id": str(e.get("ruleId"))}
             ethics_checks.append(ec)
 
         doc = serialize_doc(decision)
@@ -255,6 +271,11 @@ def get_decision(decision_id):
 @login_required
 def get_trace(decision_id):
     try:
+        decision = DecisionModel.find_by_id(decision_id)
+        if not decision:
+            return jsonify({"error": "Decision not found"}), 404
+        if not _can_access_decision(decision):
+            return jsonify({"error": "Forbidden"}), 403
         steps = StepModel.find_by_decision(decision_id)
         return jsonify(serialize_docs(steps))
     except Exception:

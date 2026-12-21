@@ -1,410 +1,322 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
-export const generateAuditReport = (decision: any, userEmail: string = 'System', benchmarks?: any) => {
-  const doc: any = new jsPDF();
+interface PdfDoc extends jsPDF {
+  lastAutoTable?: { finalY?: number };
+}
+
+interface DecisionPayload {
+  id?: string;
+  _id?: string;
+  status: string;
+  outputDecision?: string;
+  confidenceScore: number;
+  cognitiveConsistency?: number;
+  transparencyIndex: number;
+  ethicalComplianceRate: number;
+  adaptationSpeed?: number;
+  selfRepairEfficiency?: number | null;
+  disparityReduction?: number | null;
+  createdAt?: string;
+  aiSystem?: { name?: string; domain?: string };
+  reasoningTrace?: Array<{
+    stepNumber: number;
+    layer: string;
+    description: string;
+    confidence: number;
+    durationMs?: number;
+    isInterpretable?: boolean;
+  }>;
+  ethicsChecks?: Array<{
+    rule?: { name?: string; category?: string };
+    ruleName?: string;
+    passed: boolean;
+    reason?: string;
+    details?: string;
+  }>;
+  biasFlags?: Array<{
+    biasType?: string;
+    feature?: string;
+    severity?: string;
+    description?: string;
+    corrected?: boolean;
+  }>;
+}
+
+interface BenchmarksPayload {
+  models?: Record<
+    string,
+    {
+      dataset_name?: string;
+      algorithm?: string;
+      sample_count?: number;
+      accuracy?: number;
+      precision?: number;
+      recall?: number;
+      f1_score?: number;
+      roc_auc?: number;
+      baseline_disparity_pct?: number | null;
+      repaired_disparity_pct?: number | null;
+      calibrated_thresholds?: { protected?: number; privileged?: number } | null;
+    }
+  >;
+}
+
+export const generateAuditReport = (
+  decision: DecisionPayload,
+  userEmail: string = 'Auditor',
+  benchmarks?: BenchmarksPayload
+) => {
+  const doc = new jsPDF() as PdfDoc;
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const primaryColor: [number, number, number] = [15, 23, 42]; // Slate 900
-  const accentColor: [number, number, number] = [6, 182, 212]; // Cyan 500
+  const primaryColor: [number, number, number] = [23, 32, 42];
+  const accentColor: [number, number, number] = [36, 71, 179];
 
-  const formatReportDate = () => {
-    return new Date().toLocaleString('en-IN', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Kolkata',
-      timeZoneName: 'short'
-    });
-  };
-
-  const formatDecisionDate = (dateString: string) => {
-    return new Date(dateString).toLocaleString('en-IN', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Kolkata',
-      timeZoneName: 'short'
-    });
-  };
+  const formatReportDate = () => new Date().toLocaleString();
+  const formatDecisionDate = (dateString?: string) =>
+    dateString ? new Date(dateString).toLocaleString() : 'N/A';
 
   const addHeaderFooter = (pageNum: number, title: string) => {
-    // Top Bar
     doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-    doc.rect(0, 0, pageWidth, 25, 'F');
+    doc.rect(0, 0, pageWidth, 24, 'F');
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.setFont("helvetica", "bold");
-    doc.text("NEUROCLOAK", 14, 16);
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text('NEUROCLOAK', 14, 15);
     doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("Cognitive Audit", pageWidth - 14, 16, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.text('Decision Audit Ledger', pageWidth - 14, 15, { align: 'right' });
 
-    // Page Title
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-    doc.setFontSize(22);
-    doc.setFont("helvetica", "bold");
-    doc.text(title, 14, 45);
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text(title, 14, 42);
 
-    // Footer
-    doc.setDrawColor(220);
+    doc.setDrawColor(213, 218, 225);
     doc.line(14, pageHeight - 15, pageWidth - 14, pageHeight - 15);
     doc.setFontSize(9);
-    doc.setTextColor(150);
+    doc.setTextColor(120);
     doc.text(formatReportDate(), 14, pageHeight - 8);
     doc.text(`Page ${pageNum} of 5`, pageWidth - 14, pageHeight - 8, { align: 'right' });
   };
 
-  // --- PAGE 1: Cover Page ---
+  // Page 1: Cover
   doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
   doc.rect(0, 0, pageWidth, pageHeight, 'F');
-  
-  // Title
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(36);
-  doc.setFont("helvetica", "bold");
-  doc.text("NEUROCLOAK", pageWidth / 2, 75, { align: 'center' });
-  
-  doc.setTextColor(accentColor[0], accentColor[1], accentColor[2]);
-  doc.setFontSize(16);
-  doc.setFont("helvetica", "bold");
-  doc.text("COGNITIVE DIGITAL TWIN", pageWidth / 2, 90, { align: 'center' });
-  doc.setTextColor(200);
-  doc.setFont("helvetica", "normal");
-  doc.text("EMPIRICAL AUDIT & REASONING REPORT", pageWidth / 2, 100, { align: 'center' });
-  
-  // White Box for Details
+  doc.setFontSize(28);
+  doc.setFont('helvetica', 'bold');
+  doc.text('NEUROCLOAK AUDIT REPORT', pageWidth / 2, 70, { align: 'center' });
+
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(pageWidth / 2 - 90, 115, 180, 135, 5, 5, 'F');
+  doc.roundedRect(pageWidth / 2 - 85, 95, 170, 130, 3, 3, 'F');
 
-  const leftX = pageWidth / 2 - 80;
-  const rightX = pageWidth / 2 + 15;
-
-  const disparityVal = decision.disparityReduction;
-  const disparityText = disparityVal !== null && disparityVal !== undefined
-    ? `${Number(disparityVal) >= 0 ? '+' : ''}${Number(disparityVal).toFixed(2)}%`
-    : 'N/A';
+  const disparityText =
+    decision.disparityReduction !== null && decision.disparityReduction !== undefined
+      ? `${Number(decision.disparityReduction) >= 0 ? '+' : ''}${Number(decision.disparityReduction).toFixed(2)}%`
+      : 'N/A';
 
   const fields = [
-    { label: "DECISION ID", value: decision.id || decision._id || 'N/A' },
-    { label: "AI SYSTEM", value: decision.aiSystem?.name || 'Trained scikit-learn Model' },
-    { label: "DOMAIN", value: decision.aiSystem?.domain ? (decision.aiSystem.domain.charAt(0).toUpperCase() + decision.aiSystem.domain.slice(1)) : 'General' },
-    { label: "DECISION TIME", value: formatDecisionDate(decision.createdAt || new Date()) },
-    { label: "CONFIDENCE SCORE", value: (decision.confidenceScore * 100).toFixed(1) + "%" },
-    { label: "DISPARITY REDUCTION", value: disparityText },
-    { label: "GENERATED BY", value: userEmail },
-    { label: "GENERATED ON", value: formatReportDate() }
+    { label: 'DECISION ID', value: decision.id || decision._id || 'N/A' },
+    { label: 'MODEL', value: decision.aiSystem?.name || 'N/A' },
+    { label: 'DOMAIN', value: decision.aiSystem?.domain || 'N/A' },
+    { label: 'STATUS', value: decision.status },
+    { label: 'RECORDED AT', value: formatDecisionDate(decision.createdAt) },
+    { label: 'CONFIDENCE', value: `${(decision.confidenceScore * 100).toFixed(1)}%` },
+    { label: 'DISPARITY CHANGE', value: disparityText },
+    { label: 'EXPORTED BY', value: userEmail },
   ];
 
-  let startY = 130;
-  fields.forEach(field => {
-    doc.setTextColor(100);
-    doc.setFont("helvetica", "normal");
+  let y = 110;
+  const leftX = pageWidth / 2 - 75;
+  fields.forEach((f) => {
+    doc.setTextColor(90);
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    doc.text(field.label, leftX, startY);
-    
+    doc.text(f.label, leftX, y);
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-    doc.setFont("helvetica", "bold");
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
-    doc.text(String(field.value), leftX, startY + 5);
-    
-    startY += 13;
+    doc.text(String(f.value), leftX, y + 5);
+    y += 14;
   });
 
-  // Status Box inside the card
-  const statusColors: any = {
-    APPROVED: [22, 163, 74],
-    FLAGGED: [234, 179, 8],
-    BLOCKED: [239, 68, 68]
-  };
-  const color = statusColors[decision.status] || [100, 100, 100];
-  doc.setFillColor(color[0], color[1], color[2]);
-  doc.roundedRect(rightX, 130, 65, 14, 2, 2, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(10);
-  doc.setFont("helvetica", "bold");
-  doc.text(decision.status, rightX + 32.5, 140, { align: 'center' });
-  
-  doc.setTextColor(100);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.text("FINAL DISPOSITION", rightX + 32.5, 126, { align: 'center' });
-
-  // Domain-specific description
-  let domainDescription = "AI system decision analysis: NeuroCloak 4-layer CDT audit";
-  if (decision.aiSystem?.domain === 'healthcare') domainDescription = "Clinical Triage & Biomarker Analysis ($N=1,500$ held-out test evaluation)";
-  if (decision.aiSystem?.domain === 'finance') domainDescription = "UCI Statlog German Credit Evaluation ($N=1,000$ banking dataset)";
-  if (decision.aiSystem?.domain === 'industrial') domainDescription = "Sensor Telemetry & Predictive Maintenance ($N=1,000$ sensor telemetry)";
-
-  doc.setTextColor(140);
-  doc.setFontSize(8);
-  doc.text(domainDescription, rightX + 32.5, 155, { align: 'center', maxWidth: 65 });
-
-  // --- PAGE 2: Performance Metrics & Real Dataset Grounding ---
+  // Page 2: Metrics
   doc.addPage();
-  addHeaderFooter(2, "CDT Performance Metrics");
+  addHeaderFooter(2, 'Decision Metrics');
 
   const selfRepairValue =
-    decision.selfRepairEfficiency !== null &&
-    decision.selfRepairEfficiency !== undefined
-      ? (decision.selfRepairEfficiency * 100).toFixed(1) + "%"
-      : "N/A";
+    decision.selfRepairEfficiency !== null && decision.selfRepairEfficiency !== undefined
+      ? `${(decision.selfRepairEfficiency * 100).toFixed(1)}%`
+      : 'N/A';
 
   autoTable(doc, {
-    startY: 55,
-    head: [['Metric', 'Score', 'Meaning']],
+    startY: 52,
+    head: [['Metric', 'Value', 'Meaning']],
     body: [
-      ['Cognitive Consistency', (decision.cognitiveConsistency * 100).toFixed(1) + '%', 'Fidelity between black-box prediction and CDT reasoning'],
-      ['Transparency Index', (decision.transparencyIndex * 100).toFixed(1) + '%', '% of reasoning layers with interpretable feature attributions'],
-      ['Ethical Compliance', (decision.ethicalComplianceRate * 100).toFixed(1) + '%', '% of symbolic ethical constraints satisfied (Layer 3)'],
-      ['Adaptation Speed', decision.adaptationSpeed !== undefined ? Math.round(decision.adaptationSpeed) + 'ms' : 'N/A', 'Dynamic evaluation latency'],
-      ['Self-Repair Efficiency', selfRepairValue, 'Whether validation-tuned threshold calibration reduced held-out test disparity']
+      [
+        'Cognitive Consistency',
+        decision.cognitiveConsistency !== undefined ? `${(decision.cognitiveConsistency * 100).toFixed(1)}%` : 'N/A',
+        'Alignment between model output and rule checks',
+      ],
+      ['Transparency Index', `${(decision.transparencyIndex * 100).toFixed(1)}%`, 'Share of trace steps with recorded explanations'],
+      ['Rule Compliance', `${(decision.ethicalComplianceRate * 100).toFixed(1)}%`, 'Share of evaluated policy rules passed'],
+      ['Latency', decision.adaptationSpeed !== undefined ? `${Math.round(decision.adaptationSpeed)}ms` : 'N/A', 'Evaluation duration'],
+      ['Calibration Status', selfRepairValue, 'Whether validation-tuned thresholds reduced held-out test disparity'],
     ],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
-    bodyStyles: { textColor: 50 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: { 1: { fontStyle: 'bold', textColor: accentColor } }
+    columnStyles: { 1: { fontStyle: 'bold', textColor: accentColor } },
   });
 
-  // Empirical Test Split Benchmarks Subtable
-  const domainKey = (decision.aiSystem?.domain || 'finance').toLowerCase();
+  const domainKey = (decision.aiSystem?.domain || '').toLowerCase();
   const benchmark = benchmarks?.models?.[domainKey];
-
   if (benchmark) {
     const benchY = (doc.lastAutoTable?.finalY || 120) + 12;
-    doc.setFont("helvetica", "bold");
+    doc.setFont('helvetica', 'bold');
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
     doc.setFontSize(12);
-    doc.text("Empirical Dataset Evaluation & Test Split Verification", 14, benchY);
+    doc.text('Held-Out Test Benchmark', 14, benchY);
 
     autoTable(doc, {
       startY: benchY + 6,
-      head: [['Dataset Benchmark', 'Samples', 'Test Acc', 'Precision', 'Recall', 'F1-Score', 'ROC-AUC']],
+      head: [['Dataset', 'Samples', 'Test Acc', 'Precision', 'Recall', 'F1', 'ROC-AUC']],
       body: [
         [
-          benchmark.dataset_name,
-          benchmark.sample_count,
-          benchmark.accuracy + '%',
-          benchmark.precision + '%',
-          benchmark.recall + '%',
-          benchmark.f1_score,
-          benchmark.roc_auc
-        ]
+          benchmark.dataset_name || 'N/A',
+          benchmark.sample_count ?? 'N/A',
+          benchmark.accuracy !== undefined ? `${benchmark.accuracy}%` : 'N/A',
+          benchmark.precision !== undefined ? `${benchmark.precision}%` : 'N/A',
+          benchmark.recall !== undefined ? `${benchmark.recall}%` : 'N/A',
+          benchmark.f1_score ?? 'N/A',
+          benchmark.roc_auc ?? 'N/A',
+        ],
       ],
       theme: 'grid',
-      headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
-      bodyStyles: { textColor: 50, fontSize: 8 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-      columnStyles: { 2: { fontStyle: 'bold', textColor: [22, 163, 74] } }
+      headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
     });
   }
 
-  // --- PAGE 3: Reasoning Trace ---
+  // Page 3: Reasoning Trace
   doc.addPage();
-  addHeaderFooter(3, "4-Layer Cognitive Reasoning Trace");
-
-  const stepsList = [...(decision.reasoningTrace || [])].sort((a: any, b: any) => a.stepNumber - b.stepNumber);
-  const traceBody = stepsList.map((s: any) => [
+  addHeaderFooter(3, 'Reasoning Trace');
+  const stepsList = [...(decision.reasoningTrace || [])].sort((a, b) => a.stepNumber - b.stepNumber);
+  const traceBody = stepsList.map((s) => [
     s.stepNumber,
     s.layer,
     s.description,
-    (s.confidence * 100).toFixed(1) + '%',
-    (s.durationMs || 1) + 'ms',
-    s.isInterpretable ? 'Yes' : 'No'
+    `${(s.confidence * 100).toFixed(1)}%`,
+    s.isInterpretable ? 'Yes' : 'No',
   ]);
 
   autoTable(doc, {
-    startY: 55,
-    head: [['Step', 'Layer', 'Description', 'Confidence', 'Duration', 'Interpretable']],
-    body: traceBody.length > 0 ? traceBody : [
-      ['-', '-', 'No reasoning steps recorded for this decision.', '-', '-', '-'],
-    ],
+    startY: 52,
+    head: [['Step', 'Layer', 'Description', 'Confidence', 'Interpretable']],
+    body: traceBody.length > 0 ? traceBody : [['-', '-', 'No reasoning steps recorded.', '-', '-']],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
-    bodyStyles: { textColor: 50 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: { 
-      0: { fontStyle: 'bold', cellWidth: 15 },
-      2: { cellWidth: 80 } 
-    }
   });
 
-  // --- PAGE 4: Ethics and Governance ---
+  // Page 4: Policy Checks
   doc.addPage();
-  addHeaderFooter(4, "Governance Compliance Checks");
-
-  const checksBody = decision.ethicsChecks?.map((c: any) => [
-    c.rule?.name || c.ruleName || 'Governance Constraint',
-    c.rule?.category || 'General',
-    c.passed ? 'PASS' : 'FAIL',
-    c.reason || c.details || 'Evaluated against domain safety bounds'
-  ]) || [
-    ['Fairness Invariant', 'fairness', 'PASS', 'Disparity satisfies demographic tolerance'],
-    ['Ethical Safety Bound', 'ethics', 'PASS', 'No unmitigated risk factors detected'],
-    ['Regulatory Audit Trail', 'legal', 'PASS', 'Cryptographically verifiable decision lineage'],
-  ];
+  addHeaderFooter(4, 'Policy Rule Checks');
+  const checksBody =
+    decision.ethicsChecks?.map((c) => [
+      c.rule?.name || c.ruleName || 'Policy rule',
+      c.rule?.category || 'general',
+      c.passed ? 'PASS' : 'FAIL',
+      c.reason || c.details || '—',
+    ]) || [];
 
   autoTable(doc, {
-    startY: 55,
-    head: [['Rule Name', 'Category', 'Result', 'Reason']],
-    body: checksBody,
+    startY: 52,
+    head: [['Rule', 'Category', 'Result', 'Reason']],
+    body: checksBody.length > 0 ? checksBody : [['-', '-', '-', 'No policy checks recorded.']],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
-    bodyStyles: { textColor: 50 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    didParseCell: function(data) {
-      if (data.section === 'body' && data.column.index === 2) {
-        data.cell.styles.fontStyle = 'bold';
-        if (data.cell.raw === 'PASS') data.cell.styles.textColor = [22, 163, 74];
-        if (data.cell.raw === 'FAIL') data.cell.styles.textColor = [239, 68, 68];
-      }
-    }
   });
 
-  const finalY = doc.lastAutoTable?.finalY || 55;
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.setFontSize(13);
-  doc.text(`Overall Compliance Rate: ${(decision.ethicalComplianceRate * 100).toFixed(1)}%`, 14, finalY + 15);
-
-  // --- PAGE 5: Bias Analysis ---
+  // Page 5: Cohort Flags
   doc.addPage();
-  addHeaderFooter(5, "Bias Detection & AutoRepair Report");
+  addHeaderFooter(5, 'Cohort & Bias Flags');
+  const biasBody =
+    decision.biasFlags?.map((b) => [
+      b.biasType || b.feature || 'flag',
+      b.severity || 'medium',
+      b.description || '—',
+      b.corrected ? 'Adjusted' : 'Unadjusted',
+    ]) || [];
 
-  if (decision.biasFlags && decision.biasFlags.length > 0) {
-    const biasBody = decision.biasFlags.map((b: any) => [
-      b.biasType || b.feature || 'Disparity Flag',
-      b.severity || 'MEDIUM',
-      b.description || 'Statistical disparity evaluated',
-      b.corrected !== false ? 'Auto-Corrected' : 'Unresolved'
-    ]);
-
-    autoTable(doc, {
-      startY: 55,
-      head: [['Bias Type', 'Severity', 'Description', 'Status']],
-      body: biasBody,
-      theme: 'grid',
-      headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
-      bodyStyles: { textColor: 50 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-      didParseCell: function(data) {
-        if (data.section === 'body') {
-          if (data.column.index === 1) data.cell.styles.fontStyle = 'bold';
-          if (data.column.index === 3) {
-             data.cell.styles.fontStyle = 'bold';
-             if (data.cell.raw === 'Auto-Corrected') data.cell.styles.textColor = [22, 163, 74];
-             else data.cell.styles.textColor = [239, 68, 68];
-          }
-        }
-      }
-    });
-  } else {
-    doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, 55, pageWidth - 28, 40, 3, 3, 'F');
-    doc.setFont("helvetica", "italic");
-    doc.setFontSize(11);
-    doc.setTextColor(100);
-    doc.text("No unmitigated bias patterns detected. Layer 4 Dynamic Threshold satisfies demographic parity bounds.", pageWidth / 2, 75, { align: 'center' });
-  }
+  autoTable(doc, {
+    startY: 52,
+    head: [['Type', 'Severity', 'Description', 'State']],
+    body: biasBody.length > 0 ? biasBody : [['-', '-', 'No flags recorded for this decision.', '-']],
+    theme: 'grid',
+    headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
+  });
 
   const filenameId = (decision.id || decision._id || 'audit').toString().slice(0, 8);
   doc.save(`neurocloak-audit-${filenameId}.pdf`);
 };
 
-export const generateDecisionAuditPDF = generateAuditReport;
-
-/**
- * Generate Executive AI Governance & Fairness Report (PDF)
- */
-export const generateAnalyticsPDFReport = (benchmarks: any, userEmail: string = 'Executive Auditor') => {
-  const doc: any = new jsPDF();
+export const generateAnalyticsPDFReport = (
+  benchmarks: BenchmarksPayload,
+  userEmail: string = 'Auditor'
+) => {
+  const doc = new jsPDF() as PdfDoc;
   const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const primaryColor: [number, number, number] = [15, 23, 42]; // Slate 900
+  const primaryColor: [number, number, number] = [23, 32, 42];
 
-  // Header banner
   doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.rect(0, 0, pageWidth, 28, 'F');
+  doc.rect(0, 0, pageWidth, 24, 'F');
   doc.setTextColor(255, 255, 255);
+  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.text('NEUROCLOAK', 14, 15);
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Fairness & Benchmark Summary', pageWidth - 14, 15, { align: 'right' });
+
+  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
   doc.setFontSize(16);
-  doc.setFont("helvetica", "bold");
-  doc.text("NEUROCLOAK", 14, 18);
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  doc.text("EMPIRICAL GOVERNANCE REPORT", pageWidth - 14, 18, { align: 'right' });
-
-  // Document Title
-  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.setFontSize(20);
-  doc.setFont("helvetica", "bold");
-  doc.text("AI System Compliance & Fairness Audit", 14, 44);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Model Evaluation Summary', 14, 40);
 
   doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(100);
-  doc.text(`Generated by: ${userEmail} | Date: ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`, 14, 52);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(90);
+  doc.text(`Generated by ${userEmail} on ${new Date().toLocaleDateString()}`, 14, 47);
 
-  // Executive Summary Card
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(14, 58, pageWidth - 28, 34, 3, 3, 'FD');
-
-  doc.setFontSize(11);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.text("Empirical Evaluation Summary", 20, 68);
-
-  doc.setFontSize(8.5);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(71, 85, 105);
-  const summaryText = "Metrics below are computed directly by train_and_seed_real_models.py on 80/20 stratified held-out test splits with group thresholds tuned strictly on 5-fold OOF training validation data.";
-  doc.text(doc.splitTextToSize(summaryText, pageWidth - 42), 20, 76);
-
-  // Benchmarks Table
   const models = benchmarks?.models || {};
-  const tableData = Object.entries(models).map(([domainKey, m]: [string, any]) => {
+  const tableData = Object.entries(models).map(([domainKey, m]) => {
     const thetaStr = m.calibrated_thresholds
       ? `prot=${m.calibrated_thresholds.protected}, priv=${m.calibrated_thresholds.privileged}`
       : 'N/A';
     return [
-      domainKey.toUpperCase(),
+      domainKey,
       m.dataset_name || 'N/A',
       m.algorithm || 'N/A',
       m.accuracy !== undefined ? `${m.accuracy}%` : 'N/A',
       m.f1_score !== undefined ? `${m.f1_score}` : 'N/A',
-      m.baseline_disparity_pct !== null && m.baseline_disparity_pct !== undefined ? `${m.baseline_disparity_pct}%` : 'N/A',
-      m.repaired_disparity_pct !== null && m.repaired_disparity_pct !== undefined ? `${m.repaired_disparity_pct}%` : 'N/A',
+      m.baseline_disparity_pct !== null && m.baseline_disparity_pct !== undefined
+        ? `${m.baseline_disparity_pct}%`
+        : 'N/A',
+      m.repaired_disparity_pct !== null && m.repaired_disparity_pct !== undefined
+        ? `${m.repaired_disparity_pct}%`
+        : 'N/A',
       thetaStr,
     ];
   });
 
   autoTable(doc, {
-    startY: 100,
-    head: [['Domain', 'Dataset', 'Algorithm', 'Accuracy', 'F1', 'Baseline Disp.', 'Repaired Disp.', 'Thresholds']],
+    startY: 55,
+    head: [['Domain', 'Dataset', 'Algorithm', 'Accuracy', 'F1', 'Baseline Disp.', 'Calibrated Disp.', 'Thresholds']],
     body: tableData.length > 0 ? tableData : [['N/A', 'No benchmark data loaded', '-', '-', '-', '-', '-', '-']],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold', fontSize: 8 },
-    bodyStyles: { textColor: 50, fontSize: 8 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      0: { fontStyle: 'bold' },
-    }
+    bodyStyles: { fontSize: 8 },
   });
 
-  const finalY = doc.lastAutoTable?.finalY || 150;
-
-  doc.setDrawColor(220);
-  doc.line(14, pageHeight - 16, pageWidth - 14, pageHeight - 16);
-  doc.setFontSize(8);
-  doc.setTextColor(150);
-  doc.text("NeuroCloak Empirical Governance Report", 14, pageHeight - 10);
-  doc.text("Page 1 of 1", pageWidth - 14, pageHeight - 10, { align: 'right' });
-
-  doc.save(`neurocloak-executive-audit-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`neurocloak-benchmarks-${new Date().toISOString().slice(0, 10)}.pdf`);
 };
-

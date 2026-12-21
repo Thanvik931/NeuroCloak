@@ -173,6 +173,43 @@ def test_promote_admin_script(client, flask_app):
     assert login_res.get_json()["user"]["role"] == "ADMIN"
 
 
+def test_viewer_cannot_read_other_users_decisions(client, admin_headers):
+    """A VIEWER user must only see their own decisions and receive 403 for another user's decision."""
+    user_a = client.post(
+        "/api/auth/register",
+        json={"email": f"user_a_{uuid.uuid4().hex[:6]}@example.com", "password": "supersecurepassword123"},
+    ).get_json()
+    user_b = client.post(
+        "/api/auth/register",
+        json={"email": f"user_b_{uuid.uuid4().hex[:6]}@example.com", "password": "supersecurepassword123"},
+    ).get_json()
+
+    headers_a = {"Authorization": f"Bearer {user_a['token']}"}
+    headers_b = {"Authorization": f"Bearer {user_b['token']}"}
+
+    sys_res = client.get("/api/systems/", headers=headers_a)
+    finance_sys = next(s for s in sys_res.get_json()["data"] if s["domain"] == "finance")
+
+    sim_res = client.post(
+        "/api/decisions/simulate",
+        headers=headers_a,
+        json={"aiSystemId": finance_sys["id"], "inputData": {"credit_amount": 2500, "duration_months": 12}},
+    )
+    assert sim_res.status_code == 201
+    dec_id = sim_res.get_json()["id"]
+
+    # User B cannot list User A's decision or fetch it by ID
+    list_b = client.get("/api/decisions", headers=headers_b).get_json()["data"]
+    assert all(d["id"] != dec_id for d in list_b)
+
+    get_b = client.get(f"/api/decisions/{dec_id}", headers=headers_b)
+    assert get_b.status_code == 403
+
+    # Admin can inspect any decision
+    get_admin = client.get(f"/api/decisions/{dec_id}", headers=admin_headers)
+    assert get_admin.status_code == 200
+
+
 def test_auth_me_authorized(client):
     """Authenticated call to /api/auth/me returns caller details."""
     unique_email = f"me_test_{uuid.uuid4().hex[:8]}@example.com"

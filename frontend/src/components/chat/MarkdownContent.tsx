@@ -6,14 +6,11 @@ interface MarkdownContentProps {
 }
 
 export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, className = '' }) => {
-  // Helper to parse inline bold and code
   const renderInline = (text: string) => {
-    // Replace inline code and bold
     const parts: (string | React.ReactNode)[] = [];
-    let remaining = text;
+    const remaining = text;
     let keyIdx = 0;
 
-    // Pattern for `code` and **bold**
     const regex = /(`[^`]+`|\*\*[^*]+\*\*)/g;
     let match;
     let lastIndex = 0;
@@ -25,13 +22,16 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
       const token = match[0];
       if (token.startsWith('`') && token.endsWith('`')) {
         parts.push(
-          <code key={`code-${keyIdx++}`} className="bg-black/50 text-cyan-400 px-1.5 py-0.5 rounded text-[11px] font-mono border border-cyan-900/40">
+          <code
+            key={`code-${keyIdx++}`}
+            className="bg-[#FFFFFF] text-[#17202A] px-1 py-0.5 rounded text-xs font-mono border border-[#D5DAE1]"
+          >
             {token.slice(1, -1)}
           </code>
         );
       } else if (token.startsWith('**') && token.endsWith('**')) {
         parts.push(
-          <strong key={`bold-${keyIdx++}`} className="font-semibold text-white">
+          <strong key={`bold-${keyIdx++}`} className="font-semibold text-[#17202A]">
             {token.slice(2, -2)}
           </strong>
         );
@@ -46,7 +46,6 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
     return parts.length > 0 ? parts : text;
   };
 
-  // Split lines and group blocks
   const lines = content.split('\n');
   const elements: React.ReactNode[] = [];
   let tableRows: string[] = [];
@@ -56,33 +55,33 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
   const flushTable = () => {
     if (tableRows.length >= 2) {
       const headerLine = tableRows[0];
-      const dataLines = tableRows.slice(2); // Skip separator row
+      const dataLines = tableRows.slice(2);
 
       const parseCells = (row: string) =>
         row
           .split('|')
-          .map(c => c.trim())
+          .map((c) => c.trim())
           .filter((_, idx, arr) => idx > 0 && idx < arr.length - 1);
 
       const headers = parseCells(headerLine);
 
       elements.push(
-        <div key={`table-${blockKey++}`} className="my-2.5 overflow-x-auto rounded-lg border border-slate-700/80 bg-slate-950/60 shadow-inner">
+        <div key={`table-${blockKey++}`} className="my-2 overflow-x-auto rounded border border-[#D5DAE1] bg-[#FFFFFF]">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-800/80 border-b border-slate-700 text-slate-300 font-semibold">
+              <tr className="bg-[#F3F5F7] border-b border-[#D5DAE1] text-[#52606D] font-medium">
                 {headers.map((h, i) => (
-                  <th key={i} className="px-3 py-2 font-mono uppercase tracking-wider text-[10px]">
+                  <th key={i} className="px-3 py-1.5">
                     {renderInline(h)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 text-slate-300">
+            <tbody className="divide-y divide-[#D5DAE1] text-[#17202A]">
               {dataLines.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-slate-800/30 transition-colors">
+                <tr key={rIdx}>
                   {parseCells(row).map((cell, cIdx) => (
-                    <td key={cIdx} className="px-3 py-1.5 font-sans">
+                    <td key={cIdx} className="px-3 py-1.5">
                       {renderInline(cell)}
                     </td>
                   ))}
@@ -98,10 +97,8 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const line = rawLine.trim();
+    const line = lines[i].trim();
 
-    // Check table row
     if (line.startsWith('|') && line.endsWith('|')) {
       inTable = true;
       tableRows.push(line);
@@ -111,48 +108,51 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
     }
 
     if (!line) {
-      elements.push(<div key={`spacer-${blockKey++}`} className="h-1.5" />);
+      elements.push(<div key={`spacer-${blockKey++}`} className="h-1" />);
       continue;
     }
 
     if (line.startsWith('### ')) {
       elements.push(
-        <h3 key={`h3-${blockKey++}`} className="text-sm font-bold text-cyan-400 mt-2 mb-1 flex items-center gap-1.5">
+        <h3 key={`h3-${blockKey++}`} className="text-sm font-semibold text-[#17202A] mt-2 mb-1">
           {renderInline(line.substring(4))}
         </h3>
       );
     } else if (line.startsWith('#### ')) {
       elements.push(
-        <h4 key={`h4-${blockKey++}`} className="text-xs font-semibold text-slate-200 mt-2 mb-1">
+        <h4 key={`h4-${blockKey++}`} className="text-xs font-semibold text-[#17202A] mt-2 mb-1">
           {renderInline(line.substring(5))}
         </h4>
       );
     } else if (line.startsWith('---')) {
-      elements.push(<hr key={`hr-${blockKey++}`} className="border-slate-800 my-2" />);
+      elements.push(<hr key={`hr-${blockKey++}`} className="border-[#D5DAE1] my-2" />);
     } else if (line.startsWith('> ')) {
       elements.push(
-        <blockquote key={`quote-${blockKey++}`} className="border-l-2 border-cyan-500/70 bg-cyan-950/20 pl-2.5 py-1 my-1.5 text-xs text-cyan-200/90 rounded-r">
+        <blockquote
+          key={`quote-${blockKey++}`}
+          className="border-l-2 border-[#2447B3] pl-2.5 py-1 my-1.5 text-xs text-[#52606D]"
+        >
           {renderInline(line.substring(2))}
         </blockquote>
       );
     } else if (line.startsWith('- ') || line.startsWith('* ')) {
       elements.push(
-        <div key={`li-${blockKey++}`} className="flex items-start gap-1.5 text-xs text-slate-300 ml-1 my-0.5">
-          <span className="text-cyan-400 font-bold mt-0.5">•</span>
+        <div key={`li-${blockKey++}`} className="flex items-start gap-1.5 text-xs text-[#17202A] ml-1 my-0.5">
+          <span className="text-[#52606D]">•</span>
           <span>{renderInline(line.substring(2))}</span>
         </div>
       );
     } else if (/^\d+\.\s/.test(line)) {
       const numMatch = line.match(/^(\d+)\.\s(.*)/);
       elements.push(
-        <div key={`num-${blockKey++}`} className="flex items-start gap-1.5 text-xs text-slate-300 ml-1 my-0.5">
-          <span className="text-cyan-400 font-mono text-[11px] font-bold shrink-0">{numMatch ? `${numMatch[1]}.` : '•'}</span>
+        <div key={`num-${blockKey++}`} className="flex items-start gap-1.5 text-xs text-[#17202A] ml-1 my-0.5">
+          <span className="text-[#52606D] shrink-0">{numMatch ? `${numMatch[1]}.` : '•'}</span>
           <span>{renderInline(numMatch ? numMatch[2] : line)}</span>
         </div>
       );
     } else {
       elements.push(
-        <p key={`p-${blockKey++}`} className="text-xs text-slate-300 leading-relaxed my-0.5">
+        <p key={`p-${blockKey++}`} className="text-xs text-[#17202A] leading-relaxed my-0.5">
           {renderInline(line)}
         </p>
       );

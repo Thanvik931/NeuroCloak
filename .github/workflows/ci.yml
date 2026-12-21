@@ -63,6 +63,9 @@ jobs:
       - name: Install Frontend Dependencies
         run: npm install
 
+      - name: Run Frontend ESLint
+        run: npm run lint
+
       - name: Run Frontend Vitest Suite
         run: npm test
 

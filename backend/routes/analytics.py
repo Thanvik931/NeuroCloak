@@ -18,19 +18,26 @@ from lib.redis_client import cache_get, cache_set
 bp = Blueprint("analytics", __name__, url_prefix="/api/analytics")
 
 
+def _scope_match(match_stage: dict) -> dict:
+    if g.user.get("role") not in ("ADMIN", "AUDITOR"):
+        match_stage["userId"] = g.user.get("userId")
+    return match_stage
+
+
 @bp.route("/summary", methods=["GET"])
 @login_required
 def summary():
     try:
         system_id = request.args.get("systemId")
+        is_priv = g.user.get("role") in ("ADMIN", "AUDITOR")
+        cache_key = "analytics:summary:all" if is_priv else f"analytics:summary:{g.user.get('userId')}"
 
-        # Check redis cache if no specific systemId
         if not system_id:
-            cached = cache_get("analytics:summary")
+            cached = cache_get(cache_key)
             if cached:
                 return jsonify(json.loads(cached))
 
-        match_stage: dict = {}
+        match_stage: dict = _scope_match({})
         if system_id:
             match_stage["aiSystemId"] = ObjectId(system_id)
 
@@ -66,7 +73,7 @@ def summary():
         }
 
         if not system_id:
-            cache_set("analytics:summary", json.dumps(result), 300)
+            cache_set(cache_key, json.dumps(result), 300)
 
         return jsonify(result)
     except Exception as e:
@@ -81,7 +88,7 @@ def metrics():
         system_id = request.args.get("systemId")
         thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
 
-        match_stage: dict = {"createdAt": {"$gte": thirty_days_ago}}
+        match_stage: dict = _scope_match({"createdAt": {"$gte": thirty_days_ago}})
         if system_id:
             match_stage["aiSystemId"] = ObjectId(system_id)
 
@@ -137,7 +144,7 @@ def heatmap():
         days = int(request.args.get("days", 365))
         start_date = datetime.now(timezone.utc) - timedelta(days=days)
 
-        match_stage: dict = {"createdAt": {"$gte": start_date}}
+        match_stage: dict = _scope_match({"createdAt": {"$gte": start_date}})
         if system_id:
             match_stage["aiSystemId"] = ObjectId(system_id)
 

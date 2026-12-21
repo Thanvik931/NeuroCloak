@@ -1,35 +1,36 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Suspense } from 'react';
 import { useAuthStore } from './store/authStore';
-import Home from './pages/Home';
-import About from './pages/About';
-import Contact from './pages/Contact';
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Simulate from './pages/Simulate';
-import Decisions from './pages/Decisions';
-import DecisionDetail from './pages/DecisionDetail';
-import Systems from './pages/Systems';
-import Analytics from './pages/Analytics';
-import HowItWorks from './pages/HowItWorks';
-import Profile from './pages/Profile';
-import Admin from './pages/Admin';
-import TacticalHud from './pages/TacticalHud';
-import BattleArena from './pages/BattleArena';
-import PrivacyPolicy from './pages/PrivacyPolicy';
-import TermsOfService from './pages/TermsOfService';
 import Layout from './components/layout/Layout';
-import AdminRoute from './components/auth/AdminRoute';
-import AssistantBot from './components/chat/AssistantBot';
 import ErrorBoundary from './components/layout/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
+
+const Home = lazy(() => import('./pages/Home'));
+const About = lazy(() => import('./pages/About'));
+const Contact = lazy(() => import('./pages/Contact'));
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Simulate = lazy(() => import('./pages/Simulate'));
+const Decisions = lazy(() => import('./pages/Decisions'));
+const DecisionDetail = lazy(() => import('./pages/DecisionDetail'));
+const Systems = lazy(() => import('./pages/Systems'));
+const Rules = lazy(() => import('./pages/Rules'));
+const Analytics = lazy(() => import('./pages/Analytics'));
+const HowItWorks = lazy(() => import('./pages/HowItWorks'));
+const Profile = lazy(() => import('./pages/Profile'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const TermsOfService = lazy(() => import('./pages/TermsOfService'));
+const AssistantBot = lazy(() => import('./components/chat/AssistantBot'));
 
 const queryClient = new QueryClient();
 
 const GlobalLoader = () => (
-  <div className="min-h-screen bg-dark-bg flex items-center justify-center">
-    <Loader2 className="w-10 h-10 text-primary animate-spin" />
+  <div className="min-h-screen bg-[#FFFFFF] flex items-center justify-center text-[#17202A]">
+    <div className="flex items-center gap-2 text-sm text-[#52606D]">
+      <Loader2 className="w-4 h-4 text-[#2447B3] animate-spin" />
+      <span>Loading...</span>
+    </div>
   </div>
 );
 
@@ -43,8 +44,8 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary>
-        <Suspense fallback={<GlobalLoader />}>
-          <BrowserRouter>
+        <BrowserRouter>
+          <Suspense fallback={<GlobalLoader />}>
             <Routes>
               {/* Public Routes */}
               <Route path="/" element={<Home />} />
@@ -55,30 +56,23 @@ function App() {
               <Route path="/privacy" element={<PrivacyPolicy />} />
               <Route path="/terms" element={<TermsOfService />} />
 
-              {/* Protected Dashboard Routes */}
+              {/* Protected Audit Ledger Routes */}
               <Route element={<ProtectedRoute />}>
                 <Route path="dashboard" element={<Dashboard />} />
-                <Route path="simulate" element={<Simulate />} />
                 <Route path="decisions" element={<Decisions />} />
                 <Route path="decisions/:id" element={<DecisionDetail />} />
-                <Route path="systems" element={<Systems />} />
+                <Route path="simulate" element={<Simulate />} />
                 <Route path="analytics" element={<Analytics />} />
-                <Route path="hud" element={<TacticalHud />} />
-                <Route path="arena" element={<BattleArena />} />
+                <Route path="systems" element={<Systems />} />
+                <Route path="rules" element={<Rules />} />
                 <Route path="profile" element={<Profile />} />
-
-                {/* Role-Protected Admin Route */}
-                <Route element={<AdminRoute />}>
-                  <Route path="admin" element={<Admin />} />
-                </Route>
               </Route>
 
-              {/* Catch-all Redirect */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             <AssistantBot />
-          </BrowserRouter>
-        </Suspense>
+          </Suspense>
+        </BrowserRouter>
       </ErrorBoundary>
     </QueryClientProvider>
   );
