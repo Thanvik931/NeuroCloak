@@ -13,40 +13,27 @@ socketio = SocketIO(cors_allowed_origins="*", async_mode="eventlet")
 
 @socketio.on("connect")
 def handle_connect(auth=None):
-    """Authenticate socket connections using the same JWT/Firebase logic."""
+    """Authenticate socket connections strictly with verified HS256 JWTs."""
     from flask import request as flask_request
 
     token = None
     if auth and isinstance(auth, dict):
         token = auth.get("token")
     if not token:
-        # Try query string fallback
         token = flask_request.args.get("token")
     if not token:
         return False  # reject connection
 
-    # 1. Try internal JWT
     try:
-        pyjwt.decode(token, Config.JWT_SECRET, algorithms=["HS256"])
-        print(f"Client connected: {flask_request.sid}")
+        decoded = pyjwt.decode(token, Config.JWT_SECRET, algorithms=["HS256"])
+        if not decoded.get("userId"):
+            return False
+        sid = getattr(flask_request, "sid", "unknown")
+        print(f"Client connected: {sid}")
         return True
-    except Exception:
-        pass
-
-    # 2. Try Firebase decode
-    try:
-        decoded = pyjwt.decode(token, options={"verify_signature": False})
-        iss = decoded.get("iss", "")
-        aud = str(decoded.get("aud", ""))
-        is_firebase = "firebase" in iss or "google.com" in iss or "neurocloak" in aud
-        if is_firebase:
-            print(f"Client connected (Firebase): {flask_request.sid}")
-            return True
-    except Exception:
-        pass
-
-    print("Socket Auth Rejected")
-    return False  # reject
+    except pyjwt.InvalidTokenError:
+        print("Socket Auth Rejected")
+        return False
 
 
 def emit_event(event: str, data: dict):

@@ -171,20 +171,13 @@ def heatmap():
 @bp.route("/benchmarks", methods=["GET"])
 @login_required
 def benchmarks():
-    """Return verified empirical evaluation benchmarks from real trained datasets."""
+    """Return verified empirical evaluation benchmarks from the canonical JSON file."""
     try:
         import os
         backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         json_path = os.path.join(backend_dir, "trained_models", "empirical_benchmarks.json")
         if os.path.exists(json_path):
-            with open(json_path, "r") as f:
-                data = json.load(f)
-            return jsonify({"status": "success", "data": data})
-
-        # Fallback to dataset root if not in backend/trained_models
-        alt_path = os.path.join(backend_dir, "..", "dataset taken to train the model", "paper_empirical_results.json")
-        if os.path.exists(alt_path):
-            with open(alt_path, "r") as f:
+            with open(json_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             return jsonify({"status": "success", "data": data})
 

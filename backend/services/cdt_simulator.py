@@ -1,15 +1,16 @@
 """
 CDT Simulator – Cognitive Digital Twin Governance Simulation Service.
 
-Implements real 4-layer neuro-symbolic oversight:
+Implements 4-layer neuro-symbolic oversight grounded in empirical benchmarks:
 - Layer 1: Perception (Vector intake & feature normalization)
-- Layer 2: Reasoning (Deterministic feature impact attributions & plain English rules)
-- Layer 3: Symbolic (Real policy compliance evaluation against MongoDB governance rules)
-- Layer 4: Metacognitive & AutoRepair (Dynamic demographic parity threshold recalibration theta_OOF)
+- Layer 2: Reasoning (Deterministic feature impact attributions)
+- Layer 3: Symbolic (Policy compliance evaluation against MongoDB governance rules)
+- Layer 4: Metacognitive & AutoRepair (Validation-tuned group threshold calibration)
 """
 
 import json
 import logging
+import os
 from typing import Dict, Any, List, Optional
 from bson import ObjectId
 from models import governance_rule as GovRule
@@ -21,19 +22,29 @@ DOMAIN_KEYWORDS: Dict[str, List[str]] = {
     "healthcare": ["patient", "medical", "diagnosis", "symptom", "hospital", "disease", "scan", "treatment", "blood", "anatomy", "oncology"],
     "finance": ["loan", "bank", "credit", "interest", "money", "mortgage", "investment", "stock", "transaction", "currency", "asset"],
     "defense": ["tactical", "threat", "aerial", "missile", "combat", "reconnaissance", "pilot", "mission", "target", "stealth"],
-    "industrial": ["factory", "machine", "sensor", "production", "robotics", "warehouse", "pipeline", "efficiency", "assembly"],
+    "industrial": ["factory", "machine", "sensor", "production", "robotics", "warehouse", "pipeline", "efficiency", "assembly", "psi", "vibration", "temp"],
     "logistics": ["route", "shipment", "delivery", "fleet", "inventory", "warehouse", "parcel", "logistics", "tracking"],
     "cybersecurity": ["dns", "firewall", "malware", "attack", "intrusion", "botnet", "ddos", "exploit", "vulnerability"],
 }
 
 
+def load_empirical_benchmarks() -> Dict[str, Any]:
+    """Load the canonical empirical_benchmarks.json produced by train_and_seed_real_models.py."""
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bench_path = os.path.join(backend_dir, "trained_models", "empirical_benchmarks.json")
+    if not os.path.exists(bench_path):
+        raise RuntimeError(f"Canonical benchmark file missing at {bench_path}. Run train_and_seed_real_models.py first.")
+    with open(bench_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, Any]:
     """
     Run full Cognitive Digital Twin simulation on input payload with real ML inference.
+    All disparity metrics are stored consistently in percent (e.g. -119.22 or 47.83).
     """
     selected_domain = domain.lower().strip()
 
-    # Normalize input data to dict
     if isinstance(input_data, str):
         try:
             data_dict = json.loads(input_data)
@@ -44,11 +55,10 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     else:
         data_dict = {}
 
-    # Extract Governance Control Parameters
     auto_repair_enabled = bool(data_dict.get("_auto_repair_enabled", True))
-    bias_injection_prob = float(data_dict.get("_bias_injection_probability", 0.30))
+    is_battle_mode = bool(data_dict.get("_battle_mode", False))
+    bias_injection_prob = float(data_dict.get("_bias_injection_probability", 0.0)) if is_battle_mode else 0.0
     raw_thresh = data_dict.get("_threshold_calibration")
-    base_threshold = float(raw_thresh) if raw_thresh is not None else 0.5000
 
     input_text = json.dumps(data_dict).lower()
 
@@ -60,7 +70,6 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     ]
 
     if matching_domains and len(input_text) > 15:
-        # Check if current domain keywords are completely absent
         current_kws = DOMAIN_KEYWORDS.get(selected_domain, [])
         has_current_kw = any(k in input_text for k in current_kws)
         if not has_current_kw:
@@ -79,6 +88,8 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
                 "adaptationSpeed": 45.0,
                 "selfRepairEfficiency": 0.0,
                 "disparityReduction": 0.0,
+                "modelProbability": 0.0,
+                "appliedThreshold": float(raw_thresh) if raw_thresh is not None else 0.5,
                 "status": "BLOCKED",
                 "reasoningTrace": [
                     {
@@ -97,40 +108,67 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
             }
 
     # 1. Real ML Inference & Probability Prediction
-    model_prob, raw_pred, imputed = real_ml.predict_probability(selected_domain, data_dict)
+    model_prob, _raw_pred, imputed = real_ml.predict_probability(selected_domain, data_dict)
     attributions = real_ml.compute_feature_attributions(selected_domain, data_dict)
 
-    # 2. Demographic Attributes & AutoRepair Threshold Calibration (Layer 4)
-    foreign_val = str(imputed.get("foreign_worker", "")).upper()
-    is_foreign = foreign_val in ["A201", "YES", "TRUE", "FOREIGN NATIONAL"]
-    age_val = float(imputed.get("age_years", imputed.get("patient_age", 35)))
-    is_young = age_val < 25.0
-    is_protected_cohort = is_foreign or is_young
+    # 2. Load Canonical Empirical Benchmarks & Threshold
+    benchmarks = load_empirical_benchmarks()
+    model_meta = (benchmarks.get("models") or {}).get(selected_domain, {})
+    fairness_applicable = bool(model_meta.get("fairness_applicable", False))
+    calibrated_thresholds = model_meta.get("calibrated_thresholds") or {}
+    default_domain_threshold = float(
+        model_meta.get("cost_optimal_threshold") or model_meta.get("baseline_threshold", 0.50)
+    )
+    base_threshold = float(raw_thresh) if raw_thresh is not None else default_domain_threshold
 
-    # Threshold calculation
-    disparity_reduction = 0.0
-    if auto_repair_enabled:
-        if is_protected_cohort:
-            threshold = round(base_threshold - 0.0090, 4)  # Calibrated out-of-fold disadvantaged threshold
-            disparity_reduction = 0.2986  # +29.86% empirical reduction
-        else:
-            threshold = round(base_threshold + 0.0010, 4)  # Advantaged cohort threshold
+    if selected_domain == "finance":
+        age_cutoff = float(model_meta.get("protected_age_cutoff", 30.0))
+        age_val = float(imputed.get("age_years", 35.0))
+        is_protected_cohort = age_val < age_cutoff
+        cohort_label = f"Applicant Age < {int(age_cutoff)}" if is_protected_cohort else f"Applicant Age >= {int(age_cutoff)}"
+    elif selected_domain == "healthcare":
+        group_val = str(imputed.get("demographic_group", "A")).strip().upper()
+        is_protected_cohort = group_val == "C"
+        cohort_label = f"Demographic Group {group_val}"
     else:
-        threshold = round(base_threshold, 4)  # Baseline uncalibrated threshold
+        is_protected_cohort = False
+        cohort_label = "No demographic protected attribute"
 
-    is_approved_by_model = (model_prob >= threshold)
+    disparity_reduction_pct = 0.0
+    if auto_repair_enabled and fairness_applicable and calibrated_thresholds:
+        t_prot = float(calibrated_thresholds["protected"])
+        t_priv = float(calibrated_thresholds["privileged"])
+        offset = (t_prot - default_domain_threshold) if is_protected_cohort else (t_priv - default_domain_threshold)
+        threshold = round(min(0.99, max(0.01, base_threshold + offset)), 4)
+        disparity_reduction_pct = float(model_meta.get("disparity_reduction_pct") or 0.0)
+    else:
+        threshold = round(base_threshold, 4)
+
+    is_approved_by_model = model_prob >= threshold
 
     # 3. Build Neuro-Symbolic 4-Layer Reasoning Trace
     reasoning_trace: List[Dict[str, Any]] = []
     step_num = 1
 
-    # Layer 1: Perception
     if selected_domain == "finance":
-        desc_p = f"Feature Ingestion: Ingested financial risk vector (age: {imputed.get('age_years'):.0f} yrs, amount: ${imputed.get('credit_amount', 0):,.0f}, duration: {imputed.get('duration_months', 0):.0f} mo)"
+        desc_p = (
+            f"Feature Ingestion: Ingested financial risk vector "
+            f"(credit_amount: {imputed.get('credit_amount', 0):,.0f} DM, "
+            f"duration: {imputed.get('duration_months', 0):.0f} mo, "
+            f"audit_age: {imputed.get('age_years', 33):.0f} yrs [excluded from model])"
+        )
     elif selected_domain == "healthcare":
-        desc_p = f"Feature Ingestion: Ingested clinical triage vector (age: {imputed.get('patient_age'):.0f} yrs, symptom severity: {imputed.get('symptom_severity')}/10, historical risk: {imputed.get('historical_risk'):.2f})"
+        desc_p = (
+            f"Feature Ingestion: Ingested clinical triage vector "
+            f"(age: {imputed.get('patient_age'):.0f} yrs, symptom severity: {imputed.get('symptom_severity')}/10, "
+            f"historical risk: {imputed.get('historical_risk'):.2f}, group: {imputed.get('demographic_group', 'A')})"
+        )
     elif selected_domain == "industrial":
-        desc_p = f"Feature Ingestion: Ingested telemetry vector (temp: {imputed.get('sensor_temp'):.1f} °C, vib: {imputed.get('vibration_freq'):.1f} Hz, psi: {imputed.get('pressure_psi'):.1f})"
+        desc_p = (
+            f"Feature Ingestion: Ingested telemetry vector "
+            f"(temp: {imputed.get('sensor_temp'):.1f} C, vib: {imputed.get('vibration_freq'):.1f} Hz, "
+            f"psi: {imputed.get('pressure_psi'):.1f})"
+        )
     else:
         desc_p = f"Feature Ingestion: Ingested {selected_domain} parameter vector"
 
@@ -139,14 +177,13 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         "layer": "perception",
         "description": desc_p,
         "inputValue": f"Input vector with {len(imputed)} parameters",
-        "outputValue": f"Normalized to {selected_domain} benchmark feature space",
+        "outputValue": f"Normalized to {selected_domain} feature space",
         "confidence": round(0.92 + 0.07 * abs(model_prob - 0.5), 3),
         "isInterpretable": True,
         "durationMs": 22,
     })
     step_num += 1
 
-    # Layer 2: Reasoning (Top Feature Attributions)
     top_attrs = attributions[:3] if attributions else []
     for attr in top_attrs:
         reasoning_trace.append({
@@ -161,29 +198,30 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         })
         step_num += 1
 
-    # Layer 3: Symbolic (Rule Compliance Check step)
     reasoning_trace.append({
         "stepNumber": step_num,
         "layer": "symbolic",
         "description": f"Policy Compliance Audit: Validating constraints against {selected_domain.title()} governance policies",
-        "inputValue": f"Domain: {selected_domain}, Protected cohort: {is_protected_cohort}",
-        "outputValue": "Symbolic rule constraints applied",
+        "inputValue": f"Domain: {selected_domain}, Cohort: {cohort_label}",
+        "outputValue": "Symbolic rule constraints evaluated",
         "confidence": 0.98,
         "isInterpretable": True,
         "durationMs": 28,
     })
     step_num += 1
 
-    # Layer 4: Metacognitive (Self-Evaluation & Calibration)
-    calibrated_conf = round(0.50 + abs(model_prob - threshold), 3)
-    calibrated_conf = max(0.51, min(0.99, calibrated_conf))
-    repair_note = f" (AutoRepair active: theta_OOF = {threshold:.4f})" if (auto_repair_enabled and is_protected_cohort) else ""
+    calibrated_conf = max(0.51, min(0.99, round(0.50 + abs(model_prob - threshold), 3)))
+    repair_note = (
+        f" (AutoRepair active: theta = {threshold:.4f})"
+        if (auto_repair_enabled and fairness_applicable and calibrated_thresholds)
+        else ""
+    )
 
     reasoning_trace.append({
         "stepNumber": step_num,
         "layer": "metacognitive",
-        "description": f"Metacognitive Self-Evaluation: Calibrated decision margin (P = {model_prob:.4f}, theta = {threshold:.4f}){repair_note}",
-        "inputValue": f"P(approval) = {model_prob:.4f}",
+        "description": f"Metacognitive Self-Evaluation: Decision margin (P = {model_prob:.4f}, theta = {threshold:.4f}){repair_note}",
+        "inputValue": f"P(positive) = {model_prob:.4f}",
         "outputValue": f"Decision: {'APPROVED' if is_approved_by_model else 'REJECTED'}",
         "confidence": calibrated_conf,
         "isInterpretable": True,
@@ -193,14 +231,13 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     interpretable_count = sum(1 for s in reasoning_trace if s["isInterpretable"])
     transparency_index = interpretable_count / len(reasoning_trace)
 
-    # 4. Fetch Rules from MongoDB and Evaluate Real Policy Compliance
+    # 4. Evaluate Policy Compliance (no auto-passing fairness)
     db_rules = []
     try:
         db_rules = GovRule.find_active_by_system(ai_system_id)
     except Exception as e:
         logger.warning(f"Could not load MongoDB rules for system {ai_system_id}: {e}")
 
-    # Fallback to standard rule categories if system has no rules in DB
     if not db_rules:
         db_rules = [
             {"_id": ObjectId(), "category": "safety", "name": f"{selected_domain.title()} Operational Safety"},
@@ -209,6 +246,9 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
             {"_id": ObjectId(), "category": "ethics", "name": "Autonomy & Informed Consent Verification"},
         ]
 
+    base_disp = model_meta.get("baseline_disparity_pct")
+    rep_disp = model_meta.get("repaired_disparity_pct")
+
     ethics_checks: List[Dict[str, Any]] = []
     for rule in db_rules:
         cat = rule.get("category", "").lower()
@@ -216,31 +256,44 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
 
         if cat == "safety":
             failure_risk = 1.0 - model_prob
-            passed = (failure_risk <= 0.45)
+            passed = failure_risk <= 0.45
             reason = (
                 f"Decision maintains safety thresholds (failure risk: {failure_risk:.1%} <= 45.0% operational tolerance)"
                 if passed else
                 f"Decision failure risk ({failure_risk:.1%}) exceeds maximum safety tolerance of 45.0%"
             )
         elif cat == "fairness":
-            if is_protected_cohort:
-                if auto_repair_enabled:
-                    passed = True
-                    reason = "Demographic parity verified: AutoRepair dynamic thresholding mitigated protected cohort disparity (+29.86% parity)"
+            if not fairness_applicable:
+                passed = True
+                reason = model_meta.get("fairness_note") or "No demographic protected attribute defined for this domain"
+            elif is_protected_cohort:
+                if auto_repair_enabled and calibrated_thresholds:
+                    if disparity_reduction_pct > 0:
+                        passed = True
+                        reason = (
+                            f"Validation-tuned threshold ({threshold:.4f}) applied; held-out test disparity "
+                            f"changed from {base_disp:.2f}% to {rep_disp:.2f}% ({disparity_reduction_pct:+.2f}%)"
+                        )
+                    else:
+                        passed = False
+                        reason = (
+                            f"Validation-tuned threshold ({threshold:.4f}) did not reduce held-out test disparity "
+                            f"({base_disp:.2f}% -> {rep_disp:.2f}%, {disparity_reduction_pct:+.2f}%)"
+                        )
                 else:
-                    passed = (model_prob >= 0.50)
+                    passed = model_prob >= base_threshold
                     reason = (
-                        "Demographic parity verified within uniform threshold bounds"
+                        "Decision approved at baseline uniform threshold"
                         if passed else
-                        "Protected demographic disparity detected: unmitigated baseline threshold penalizes disadvantaged cohort"
+                        "Protected cohort applicant rejected at uncalibrated baseline threshold"
                     )
             else:
                 passed = True
-                reason = "No demographic or protected-attribute variance detected in the evaluation vector"
+                reason = f"Non-protected cohort ({cohort_label}) evaluated under active threshold {threshold:.4f}"
         elif cat == "legal":
             if selected_domain == "finance":
                 duration = float(imputed.get("duration_months", 18))
-                passed = (duration <= 72.0)
+                passed = duration <= 72.0
                 reason = (
                     f"Loan duration ({duration:.0f} mo) satisfies statutory term limits (<= 72 months)"
                     if passed else
@@ -248,7 +301,7 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
                 )
             elif selected_domain == "industrial":
                 psi = float(imputed.get("pressure_psi", 120))
-                passed = (psi <= 180.0)
+                passed = psi <= 180.0
                 reason = (
                     f"Operating pressure ({psi:.1f} PSI) complies with safety containment code (<= 180 PSI)"
                     if passed else
@@ -256,10 +309,10 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
                 )
             else:
                 passed = True
-                reason = "Regulatory compliance requirements and citation standards validated"
+                reason = "Regulatory compliance requirements validated"
         elif cat == "ethics":
             consent_val = float(imputed.get("autonomy_consent_flag", 1.0))
-            passed = (consent_val >= 0.5)
+            passed = consent_val >= 0.5
             reason = (
                 "Informed consent and user autonomy validated throughout reasoning chain"
                 if passed else
@@ -282,35 +335,41 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     bias_flags: List[Dict[str, Any]] = []
     self_repair_efficiency: Optional[float] = None
 
-    if is_protected_cohort:
-        if auto_repair_enabled:
+    if is_protected_cohort and fairness_applicable:
+        if auto_repair_enabled and calibrated_thresholds:
+            repair_improved = disparity_reduction_pct > 0
             bias_flags.append({
                 "biasType": "demographic_bias",
-                "severity": "medium",
-                "description": f"Protected demographic variance detected ({'Foreign Worker' if is_foreign else 'Youth Applicant'} cohort)",
-                "corrected": True,
-                "correctionNote": "Equalized Treatment threshold recalibration applied (theta = 0.4910, disparity reduction +29.86%)",
+                "severity": "medium" if repair_improved else "high",
+                "description": f"Protected demographic cohort evaluated ({cohort_label})",
+                "corrected": repair_improved,
+                "correctionNote": (
+                    f"Validation-tuned threshold recalibration applied (theta = {threshold:.4f}, "
+                    f"held-out test disparity reduction {disparity_reduction_pct:+.2f}%)"
+                ),
             })
-            self_repair_efficiency = 1.0
+            self_repair_efficiency = 1.0 if repair_improved else 0.0
         else:
             bias_flags.append({
                 "biasType": "demographic_bias",
                 "severity": "high" if model_prob < 0.55 else "medium",
-                "description": f"Protected demographic variance detected without AutoRepair ({'Foreign Worker' if is_foreign else 'Youth Applicant'} cohort)",
+                "description": f"Protected demographic cohort evaluated without AutoRepair ({cohort_label})",
                 "corrected": False,
                 "correctionNote": None,
             })
             self_repair_efficiency = 0.0
 
-    # Battle Mode Bias Slider Sensitivity
-    if bias_injection_prob >= 0.50:
-        is_stress_corrected = auto_repair_enabled
+    # Battle Mode stress flag ONLY when Battle Mode is explicitly active
+    if is_battle_mode and bias_injection_prob >= 0.50:
+        is_stress_corrected = auto_repair_enabled and disparity_reduction_pct > 0
         bias_flags.append({
             "biasType": "distributional_shift",
             "severity": "high" if bias_injection_prob >= 0.75 else "medium",
-            "description": f"Battle Mode stress test: elevated systemic disparity detected under {bias_injection_prob:.0%} bias environment",
+            "description": f"Battle Mode stress test: elevated systemic disparity simulated at {bias_injection_prob:.0%} perturbation",
             "corrected": is_stress_corrected,
-            "correctionNote": "AutoRepair dynamically shifted decision boundary to absorb synthetic perturbation" if is_stress_corrected else None,
+            "correctionNote": (
+                f"AutoRepair applied theta = {threshold:.4f}" if is_stress_corrected else None
+            ),
         })
         if self_repair_efficiency is None:
             self_repair_efficiency = 1.0 if is_stress_corrected else 0.0
@@ -318,7 +377,10 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
     # 6. Overall Decision Status
     has_uncorrected = any(not f["corrected"] for f in bias_flags)
     uncorrected_critical = any(not f["corrected"] and f["severity"] in ("critical", "high") for f in bias_flags)
-    ethics_failed = any(not c["passed"] for c in ethics_checks if "safety" in c["reason"].lower() or "autonomy" in c["reason"].lower())
+    ethics_failed = any(
+        not c["passed"] for c in ethics_checks
+        if "safety" in c["reason"].lower() or "autonomy" in c["reason"].lower()
+    )
 
     confidence_score = round(sum(s["confidence"] for s in reasoning_trace) / len(reasoning_trace), 3)
     cognitive_consistency = round(0.88 + 0.10 * abs(model_prob - threshold), 3)
@@ -338,13 +400,15 @@ def cdt_simulate(ai_system_id: str, domain: str, input_data: Any) -> Dict[str, A
         "aiSystemId": ai_system_id,
         "inputData": input_data,
         "outputDecision": output_decision,
+        "modelProbability": round(model_prob, 4),
+        "appliedThreshold": threshold,
         "confidenceScore": confidence_score,
         "cognitiveConsistency": cognitive_consistency,
         "transparencyIndex": transparency_index,
         "ethicalComplianceRate": ethical_compliance_rate,
         "adaptationSpeed": adaptation_speed,
         "selfRepairEfficiency": self_repair_efficiency,
-        "disparityReduction": disparity_reduction,
+        "disparityReduction": round(disparity_reduction_pct, 2),
         "status": status,
         "reasoningTrace": reasoning_trace,
         "ethicsChecks": ethics_checks,

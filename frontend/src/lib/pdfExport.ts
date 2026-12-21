@@ -1,8 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import empiricalBenchmarks from '../data/empirical_benchmarks.json';
 
-export const generateAuditReport = (decision: any, userEmail: string = 'System') => {
+export const generateAuditReport = (decision: any, userEmail: string = 'System', benchmarks?: any) => {
   const doc: any = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -85,9 +84,10 @@ export const generateAuditReport = (decision: any, userEmail: string = 'System')
   const leftX = pageWidth / 2 - 80;
   const rightX = pageWidth / 2 + 15;
 
-  const disparityText = decision.disparityReduction 
-    ? `+${Number(decision.disparityReduction).toFixed(2)}%` 
-    : "+29.86%";
+  const disparityVal = decision.disparityReduction;
+  const disparityText = disparityVal !== null && disparityVal !== undefined
+    ? `${Number(disparityVal) >= 0 ? '+' : ''}${Number(disparityVal).toFixed(2)}%`
+    : 'N/A';
 
   const fields = [
     { label: "DECISION ID", value: decision.id || decision._id || 'N/A' },
@@ -152,7 +152,7 @@ export const generateAuditReport = (decision: any, userEmail: string = 'System')
     decision.selfRepairEfficiency !== null &&
     decision.selfRepairEfficiency !== undefined
       ? (decision.selfRepairEfficiency * 100).toFixed(1) + "%"
-      : "100.0% (OOF Boundary Recalibrated)";
+      : "N/A";
 
   autoTable(doc, {
     startY: 55,
@@ -161,8 +161,8 @@ export const generateAuditReport = (decision: any, userEmail: string = 'System')
       ['Cognitive Consistency', (decision.cognitiveConsistency * 100).toFixed(1) + '%', 'Fidelity between black-box prediction and CDT reasoning'],
       ['Transparency Index', (decision.transparencyIndex * 100).toFixed(1) + '%', '% of reasoning layers with interpretable feature attributions'],
       ['Ethical Compliance', (decision.ethicalComplianceRate * 100).toFixed(1) + '%', '% of symbolic ethical constraints satisfied (Layer 3)'],
-      ['Adaptation Speed', Math.round(decision.adaptationSpeed || 1.49) + 'ms', 'Dynamic threshold recalibration latency (Layer 4 AutoRepair)'],
-      ['Self-Repair Efficiency', selfRepairValue, 'Demographic disparity reduction rate via theta_OOF postprocessing']
+      ['Adaptation Speed', decision.adaptationSpeed !== undefined ? Math.round(decision.adaptationSpeed) + 'ms' : 'N/A', 'Dynamic evaluation latency'],
+      ['Self-Repair Efficiency', selfRepairValue, 'Whether validation-tuned threshold calibration reduced held-out test disparity']
     ],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
@@ -173,34 +173,36 @@ export const generateAuditReport = (decision: any, userEmail: string = 'System')
 
   // Empirical Test Split Benchmarks Subtable
   const domainKey = (decision.aiSystem?.domain || 'finance').toLowerCase();
-  const benchmark = (empiricalBenchmarks.models as any)[domainKey] || empiricalBenchmarks.models.finance;
+  const benchmark = benchmarks?.models?.[domainKey];
 
-  const benchY = (doc.lastAutoTable?.finalY || 120) + 12;
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.setFontSize(12);
-  doc.text("Empirical Dataset Evaluation & Test Split Verification", 14, benchY);
+  if (benchmark) {
+    const benchY = (doc.lastAutoTable?.finalY || 120) + 12;
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
+    doc.setFontSize(12);
+    doc.text("Empirical Dataset Evaluation & Test Split Verification", 14, benchY);
 
-  autoTable(doc, {
-    startY: benchY + 6,
-    head: [['Dataset Benchmark', 'Samples', 'Test Acc', 'Precision', 'Recall', 'F1-Score', 'ROC-AUC']],
-    body: [
-      [
-        benchmark.dataset_name,
-        benchmark.sample_count,
-        benchmark.accuracy + '%',
-        benchmark.precision + '%',
-        benchmark.recall + '%',
-        benchmark.f1_score,
-        benchmark.roc_auc
-      ]
-    ],
-    theme: 'grid',
-    headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
-    bodyStyles: { textColor: 50, fontSize: 8 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: { 2: { fontStyle: 'bold', textColor: [22, 163, 74] } }
-  });
+    autoTable(doc, {
+      startY: benchY + 6,
+      head: [['Dataset Benchmark', 'Samples', 'Test Acc', 'Precision', 'Recall', 'F1-Score', 'ROC-AUC']],
+      body: [
+        [
+          benchmark.dataset_name,
+          benchmark.sample_count,
+          benchmark.accuracy + '%',
+          benchmark.precision + '%',
+          benchmark.recall + '%',
+          benchmark.f1_score,
+          benchmark.roc_auc
+        ]
+      ],
+      theme: 'grid',
+      headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
+      bodyStyles: { textColor: 50, fontSize: 8 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: { 2: { fontStyle: 'bold', textColor: [22, 163, 74] } }
+    });
+  }
 
   // --- PAGE 3: Reasoning Trace ---
   doc.addPage();
@@ -220,10 +222,7 @@ export const generateAuditReport = (decision: any, userEmail: string = 'System')
     startY: 55,
     head: [['Step', 'Layer', 'Description', 'Confidence', 'Duration', 'Interpretable']],
     body: traceBody.length > 0 ? traceBody : [
-      [1, 'Layer 1: Real ML Inference', 'Empirical inference via HistGradientBoosting pipeline', '95.0%', '1ms', 'Yes'],
-      [2, 'Layer 2: Disparity Audit', 'Demographic parity disparity evaluated across protected attributes', '94.0%', '1ms', 'Yes'],
-      [3, 'Layer 3: Symbolic Rules', 'Safety invariants and ethical constraints evaluated', '98.0%', '1ms', 'Yes'],
-      [4, 'Layer 4: AutoRepair', 'Dynamic threshold recalibrated (theta_OOF = 0.4910, +29.86% disparity reduction)', '99.0%', '1ms', 'Yes'],
+      ['-', '-', 'No reasoning steps recorded for this decision.', '-', '-', '-'],
     ],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold' },
@@ -322,12 +321,11 @@ export const generateDecisionAuditPDF = generateAuditReport;
 /**
  * Generate Executive AI Governance & Fairness Report (PDF)
  */
-export const generateAnalyticsPDFReport = (benchmarks: any = empiricalBenchmarks, userEmail: string = 'Executive Auditor') => {
+export const generateAnalyticsPDFReport = (benchmarks: any, userEmail: string = 'Executive Auditor') => {
   const doc: any = new jsPDF();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const primaryColor: [number, number, number] = [15, 23, 42]; // Slate 900
-  const accentColor: [number, number, number] = [6, 182, 212]; // Cyan 500
 
   // Header banner
   doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
@@ -335,10 +333,10 @@ export const generateAnalyticsPDFReport = (benchmarks: any = empiricalBenchmarks
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(16);
   doc.setFont("helvetica", "bold");
-  doc.text("NEUROCLOAK ENTERPRISE", 14, 18);
+  doc.text("NEUROCLOAK", 14, 18);
   doc.setFontSize(9);
   doc.setFont("helvetica", "normal");
-  doc.text("EXECUTIVE GOVERNANCE AUDIT", pageWidth - 14, 18, { align: 'right' });
+  doc.text("EMPIRICAL GOVERNANCE REPORT", pageWidth - 14, 18, { align: 'right' });
 
   // Document Title
   doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
@@ -354,104 +352,57 @@ export const generateAnalyticsPDFReport = (benchmarks: any = empiricalBenchmarks
   // Executive Summary Card
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(14, 58, pageWidth - 28, 38, 3, 3, 'FD');
+  doc.roundedRect(14, 58, pageWidth - 28, 34, 3, 3, 'FD');
 
   doc.setFontSize(11);
   doc.setFont("helvetica", "bold");
   doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.text("Executive Summary: Cognitive Twin Fairness Benchmark", 20, 68);
+  doc.text("Empirical Evaluation Summary", 20, 68);
 
   doc.setFontSize(8.5);
   doc.setFont("helvetica", "normal");
   doc.setTextColor(71, 85, 105);
-  const summaryText = "NeuroCloak continuous cognitive telemetry continuously monitors active scikit-learn models across banking, healthcare, and industrial domains. Through Layer 4 Dynamic Threshold Shifting (OOF calibrated theta = 0.4910), demographic parity disparity is reduced by an empirical +29.86% without degrading classification accuracy.";
+  const summaryText = "Metrics below are computed directly by train_and_seed_real_models.py on 80/20 stratified held-out test splits with group thresholds tuned strictly on 5-fold OOF training validation data.";
   doc.text(doc.splitTextToSize(summaryText, pageWidth - 42), 20, 76);
 
   // Benchmarks Table
   const models = benchmarks?.models || {};
-  const tableData = [
-    [
-      "Banking & Credit",
-      "UCI German Credit",
-      "RandomForest",
-      `${models.finance?.accuracy || 76.5}%`,
-      `${models.finance?.f1_score || 0.835}`,
-      `${models.finance?.baseline_disparity_pct || 6.27}%`,
-      `${models.finance?.repaired_disparity_pct || 4.40}%`,
-      models.finance?.calibrated_threshold_theta || "0.4910"
-    ],
-    [
-      "Healthcare Triage",
-      "Clinical Severity (N=1,500)",
-      "GradientBoosting",
-      `${models.healthcare?.accuracy || 81.3}%`,
-      `${models.healthcare?.f1_score || 0.824}`,
-      `${models.healthcare?.baseline_disparity_pct || 5.12}%`,
-      `${models.healthcare?.repaired_disparity_pct || 3.80}%`,
-      models.healthcare?.calibrated_threshold_theta || "0.5120"
-    ],
-    [
-      "Industrial Telemetry",
-      "Turbine Sensors (N=1,000)",
-      "RandomForest",
-      `${models.industrial?.accuracy || 91.2}%`,
-      `${models.industrial?.f1_score || 0.908}`,
-      `${models.industrial?.baseline_disparity_pct || 1.84}%`,
-      `${models.industrial?.repaired_disparity_pct || 1.10}%`,
-      models.industrial?.calibrated_threshold_theta || "0.5000"
-    ]
-  ];
+  const tableData = Object.entries(models).map(([domainKey, m]: [string, any]) => {
+    const thetaStr = m.calibrated_thresholds
+      ? `prot=${m.calibrated_thresholds.protected}, priv=${m.calibrated_thresholds.privileged}`
+      : 'N/A';
+    return [
+      domainKey.toUpperCase(),
+      m.dataset_name || 'N/A',
+      m.algorithm || 'N/A',
+      m.accuracy !== undefined ? `${m.accuracy}%` : 'N/A',
+      m.f1_score !== undefined ? `${m.f1_score}` : 'N/A',
+      m.baseline_disparity_pct !== null && m.baseline_disparity_pct !== undefined ? `${m.baseline_disparity_pct}%` : 'N/A',
+      m.repaired_disparity_pct !== null && m.repaired_disparity_pct !== undefined ? `${m.repaired_disparity_pct}%` : 'N/A',
+      thetaStr,
+    ];
+  });
 
   autoTable(doc, {
-    startY: 104,
-    head: [['Domain', 'Dataset', 'Algorithm', 'Accuracy', 'F1', 'Baseline Disp.', 'Repaired Disp.', 'Theta']],
-    body: tableData,
+    startY: 100,
+    head: [['Domain', 'Dataset', 'Algorithm', 'Accuracy', 'F1', 'Baseline Disp.', 'Repaired Disp.', 'Thresholds']],
+    body: tableData.length > 0 ? tableData : [['N/A', 'No benchmark data loaded', '-', '-', '-', '-', '-', '-']],
     theme: 'grid',
     headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold', fontSize: 8 },
     bodyStyles: { textColor: 50, fontSize: 8 },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
       0: { fontStyle: 'bold' },
-      6: { fontStyle: 'bold', textColor: [22, 163, 74] },
     }
   });
 
   const finalY = doc.lastAutoTable?.finalY || 150;
 
-  // Regulatory Compliance Checklist
-  doc.setFontSize(11);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-  doc.text("Statutory Governance Compliance Status", 14, finalY + 14);
-
-  const complianceData = [
-    ["EU AI Act (Article 10 & 14)", "High-Risk AI Governance", "COMPLIANT", "Automated reasoning traces and human oversight"],
-    ["Equal Credit Opportunity Act (ECOA)", "Financial Fairness", "COMPLIANT", "Demographic parity disparity strictly under 5% limit"],
-    ["HIPAA Security / ISO 27001", "Health Data Protection", "COMPLIANT", "Zero PII retention in cognitive surrogate logs"],
-  ];
-
-  autoTable(doc, {
-    startY: finalY + 18,
-    head: [['Regulation', 'Mandate', 'Status', 'Technical Enforcement']],
-    body: complianceData,
-    theme: 'grid',
-    headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: 'bold', fontSize: 8 },
-    bodyStyles: { textColor: 50, fontSize: 8 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    didParseCell: function(data: any) {
-      if (data.section === 'body' && data.column.index === 2) {
-        data.cell.styles.fontStyle = 'bold';
-        data.cell.styles.textColor = [22, 163, 74];
-      }
-    }
-  });
-
-  // Footer signature
   doc.setDrawColor(220);
   doc.line(14, pageHeight - 16, pageWidth - 14, pageHeight - 16);
   doc.setFontSize(8);
   doc.setTextColor(150);
-  doc.text("Cryptographically signed by NeuroCloak Autonomous Audit Engine | Verification Hash: SHA-256 Validated", 14, pageHeight - 10);
+  doc.text("NeuroCloak Empirical Governance Report", 14, pageHeight - 10);
   doc.text("Page 1 of 1", pageWidth - 14, pageHeight - 10, { align: 'right' });
 
   doc.save(`neurocloak-executive-audit-${new Date().toISOString().slice(0, 10)}.pdf`);

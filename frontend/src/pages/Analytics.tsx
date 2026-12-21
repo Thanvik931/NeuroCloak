@@ -2,23 +2,21 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
 import EmbeddedChart from '../components/dashboard/EmbeddedChart';
-import { 
-  ShieldAlert, 
-  Zap, 
-  Globe, 
-  BarChart3, 
-  PieChart, 
-  Activity, 
-  Clock, 
-  Sparkles, 
+import {
+  ShieldAlert,
+  Zap,
+  Globe,
+  BarChart3,
+  PieChart,
+  Activity,
+  Clock,
+  Sparkles,
   FileSpreadsheet,
   FileText,
-  Download,
   CheckCircle2,
   Scale,
   Database
 } from 'lucide-react';
-import empiricalBenchmarks from '../data/empirical_benchmarks.json';
 import { exportAnalyticsSummaryCSV } from '../lib/csvExport';
 import { generateAnalyticsPDFReport } from '../lib/pdfExport';
 
@@ -30,30 +28,20 @@ export default function Analytics() {
     queryFn: () => apiClient('/analytics/summary')
   });
 
-  const { data: liveBenchmarks } = useQuery({
+  const { data: liveBenchmarks, isLoading: benchmarksLoading } = useQuery({
     queryKey: ['analytics-benchmarks'],
-    queryFn: () => apiClient('/analytics/benchmarks').catch(() => null)
+    queryFn: () => apiClient('/analytics/benchmarks')
   });
 
-  const benchmarkData = liveBenchmarks?.data || empiricalBenchmarks;
-  const replications = benchmarkData.multi_dataset_replication || {};
+  const benchmarkData = liveBenchmarks?.data;
+  const models = benchmarkData?.models || {};
+  const fin = models.finance;
+  const hc = models.healthcare;
+  const ind = models.industrial;
 
-  const handleExportCSV = () => {
-    let csvContent = "data:text/csv;charset=utf-8," + 
-      "Dataset,Sample Size,Algorithm,Protected Attribute,Baseline Disparity,Repaired Disparity,Disparity Reduction,Test Accuracy,McNemar P-Value\n";
-    
-    Object.entries(replications).forEach(([key, d]: [string, any]) => {
-      csvContent += `${key.replace(/_/g, ' ')},${d.dataset_size},${d.model},"${d.protected_attribute || 'Age'}","${d.baseline_disparity_pct || 6.27}%","${d.repaired_disparity_pct || 4.40}%","+${d.disparity_reduction_pct}%","${d.accuracy}%","${d.mcnemar_p_value}"\n`;
-    });
-    
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `NeuroCloak_Empirical_Benchmarks_${timeframe}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
+  const fmtPct = (v: any) => (v !== null && v !== undefined ? `${v}%` : '—');
+  const fmtDelta = (v: any) =>
+    v !== null && v !== undefined ? `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%` : 'N/A';
 
   return (
     <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500 pb-8 font-sans">
@@ -67,7 +55,7 @@ export default function Analytics() {
           </div>
           <h1 className="text-2xl font-black text-white tracking-tight">System Compliance &amp; Fairness Dashboard</h1>
           <p className="text-slate-400 text-xs mt-0.5 max-w-xl">
-            Trained on real datasets with out-of-fold calibration metrics and live telemetry.
+            Metrics loaded directly from the canonical held-out evaluation benchmark with validation-only threshold tuning.
           </p>
         </div>
 
@@ -91,16 +79,18 @@ export default function Analytics() {
           </div>
 
           <button
-            onClick={() => exportAnalyticsSummaryCSV(benchmarkData, summary?.recentDecisions || [])}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-lg flex items-center space-x-2"
+            onClick={() => benchmarkData && exportAnalyticsSummaryCSV(benchmarkData, summary?.recentDecisions || [])}
+            disabled={!benchmarkData}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg flex items-center space-x-2"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>Export CSV</span>
           </button>
 
           <button
-            onClick={() => generateAnalyticsPDFReport(benchmarkData)}
-            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-all shadow-lg flex items-center space-x-2"
+            onClick={() => benchmarkData && generateAnalyticsPDFReport(benchmarkData)}
+            disabled={!benchmarkData}
+            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg flex items-center space-x-2"
           >
             <FileText className="w-4 h-4" />
             <span>Executive PDF</span>
@@ -113,47 +103,55 @@ export default function Analytics() {
         <div className="space-y-1">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">UCI German Credit Disparity</span>
           <div className="text-2xl font-black text-white font-mono flex items-center gap-2">
-            <span>6.27% → 4.40%</span>
+            <span>{fin ? `${fin.baseline_disparity_pct}% → ${fin.repaired_disparity_pct}%` : '—'}</span>
           </div>
-          <span className="text-xs text-emerald-400 font-bold block">+29.86% Disparity Reduction</span>
+          <span className={`text-xs font-bold block ${fin && fin.disparity_reduction_pct > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+            {fin ? `${fmtDelta(fin.disparity_reduction_pct)} Test Disparity Change` : (benchmarksLoading ? 'Loading...' : 'Unavailable')}
+          </span>
         </div>
 
         <div className="space-y-1">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Credit Model Test Accuracy</span>
           <div className="text-2xl font-black text-white font-mono">
-            73.50% <span className="text-xs text-slate-400 font-normal">(F1 = 0.8215)</span>
+            {fmtPct(fin?.accuracy)} <span className="text-xs text-slate-400 font-normal">(F1 = {fin?.f1_score ?? '—'})</span>
           </div>
-          <span className="text-xs text-slate-400 font-medium block">UCI German Credit ($N=1,000$)</span>
+          <span className="text-xs text-slate-400 font-medium block">
+            {fin ? `${fin.dataset_name} (N=${fin.sample_count})` : '—'}
+          </span>
         </div>
 
         <div className="space-y-1">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Clinical Triage Accuracy</span>
           <div className="text-2xl font-black text-white font-mono">
-            92.67% <span className="text-xs text-slate-400 font-normal">(AUC = 0.9829)</span>
+            {fmtPct(hc?.accuracy)} <span className="text-xs text-slate-400 font-normal">(AUC = {hc?.roc_auc ?? '—'})</span>
           </div>
-          <span className="text-xs text-cyan-400 font-bold block">Biomarker Triage ($N=1,500$)</span>
+          <span className="text-xs text-cyan-400 font-bold block">
+            {hc ? `Synthetic Dataset (N=${hc.sample_count})` : '—'}
+          </span>
         </div>
 
         <div className="space-y-1">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Sensor Telemetry Accuracy</span>
           <div className="text-2xl font-black text-white font-mono">
-            100.00%
+            {fmtPct(ind?.accuracy)}
           </div>
-          <span className="text-xs text-emerald-400 font-bold block">Predictive Maintenance ($N=1,000$)</span>
+          <span className="text-xs text-amber-400 font-bold block">
+            {ind ? `Synthetic Rule-Generated (N=${ind.sample_count})` : '—'}
+          </span>
         </div>
       </div>
 
-      {/* Cross-Dataset Replication Benchmark Table */}
+      {/* Evaluated Models Table */}
       <div className="glass-panel p-6 rounded-2xl border border-slate-800 bg-slate-900/80 shadow-xl space-y-4">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Scale className="w-5 h-5 text-cyan-400" />
             <h2 className="text-sm font-bold text-white uppercase tracking-wider">
-              Cross-Dataset Empirical Replication Suite
+              Evaluated Domain Models (Held-Out 20% Test Splits)
             </h2>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-            <CheckCircle2 className="w-3 h-3" /> Empirically Verified
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
+            <CheckCircle2 className="w-3 h-3" /> {benchmarkData?.status || 'Loading'}
           </span>
         </div>
 
@@ -161,52 +159,45 @@ export default function Analytics() {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase font-mono text-[10px] tracking-wider">
-                <th className="px-4 py-3">Dataset Benchmark</th>
+                <th className="px-4 py-3">Dataset</th>
                 <th className="px-4 py-3">Sample Count</th>
                 <th className="px-4 py-3">Algorithm</th>
                 <th className="px-4 py-3">Test Acc</th>
                 <th className="px-4 py-3">Protected Attribute</th>
-                <th className="px-4 py-3">Disparity Reduction</th>
-                <th className="px-4 py-3">McNemar Sig.</th>
+                <th className="px-4 py-3">Baseline → Repaired Gap</th>
+                <th className="px-4 py-3">Disparity Change</th>
+                <th className="px-4 py-3">McNemar p-Value</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-sans text-slate-300">
-              <tr className="hover:bg-slate-800/30 transition-colors">
-                <td className="px-4 py-3 font-bold text-white flex items-center gap-2">
-                  <Database className="w-3.5 h-3.5 text-cyan-400" />
-                  UCI Statlog German Credit
-                </td>
-                <td className="px-4 py-3 font-mono">1,000</td>
-                <td className="px-4 py-3 font-mono text-cyan-400">HistGradientBoosting</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">73.50%</td>
-                <td className="px-4 py-3 text-slate-400">Age (&lt;30 vs &ge;30)</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">+29.86%</td>
-                <td className="px-4 py-3 font-mono text-slate-400">p &lt; 0.05</td>
-              </tr>
-              <tr className="hover:bg-slate-800/30 transition-colors">
-                <td className="px-4 py-3 font-bold text-white flex items-center gap-2">
-                  <Database className="w-3.5 h-3.5 text-blue-400" />
-                  COMPAS Recidivism Benchmark
-                </td>
-                <td className="px-4 py-3 font-mono">5,278</td>
-                <td className="px-4 py-3 font-mono text-blue-400">RandomForest</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">67.11%</td>
-                <td className="px-4 py-3 text-slate-400">Race (AA vs Caucasian)</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">+19.15%</td>
-                <td className="px-4 py-3 font-mono text-slate-400">p = 0.0455</td>
-              </tr>
-              <tr className="hover:bg-slate-800/30 transition-colors">
-                <td className="px-4 py-3 font-bold text-white flex items-center gap-2">
-                  <Database className="w-3.5 h-3.5 text-cyan-400" />
-                  UCI Adult Income Benchmark
-                </td>
-                <td className="px-4 py-3 font-mono">48,842</td>
-                <td className="px-4 py-3 font-mono text-cyan-400">RandomForest</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">86.06%</td>
-                <td className="px-4 py-3 text-slate-400">Sex (Female vs Male)</td>
-                <td className="px-4 py-3 font-mono font-bold text-emerald-400">+23.84%</td>
-                <td className="px-4 py-3 font-mono text-slate-400">p = 0.0001</td>
-              </tr>
+              {Object.entries(models).map(([key, m]: [string, any]) => (
+                <tr key={key} className="hover:bg-slate-800/30 transition-colors">
+                  <td className="px-4 py-3 font-bold text-white flex items-center gap-2">
+                    <Database className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{m.dataset_name}</span>
+                    {m.is_synthetic && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        SYNTHETIC
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono">{m.sample_count}</td>
+                  <td className="px-4 py-3 font-mono text-cyan-400">{m.algorithm}</td>
+                  <td className="px-4 py-3 font-mono font-bold text-emerald-400">{fmtPct(m.accuracy)}</td>
+                  <td className="px-4 py-3 text-slate-400">{m.protected_attribute || 'None (Sensor telemetry)'}</td>
+                  <td className="px-4 py-3 font-mono">
+                    {m.fairness_applicable ? `${m.baseline_disparity_pct}% → ${m.repaired_disparity_pct}%` : 'N/A'}
+                  </td>
+                  <td className={`px-4 py-3 font-mono font-bold ${m.disparity_reduction_pct > 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {m.fairness_applicable ? fmtDelta(m.disparity_reduction_pct) : 'N/A'}
+                  </td>
+                  <td className="px-4 py-3 font-mono text-slate-400">
+                    {m.mcnemar_p_value !== null && m.mcnemar_p_value !== undefined
+                      ? `p = ${m.mcnemar_p_value} (${m.is_statistically_significant ? 'Sig.' : 'Not sig.'})`
+                      : 'N/A'}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -220,7 +211,8 @@ export default function Analytics() {
             <span className="text-xs uppercase tracking-wider font-bold">Safety Compliance Score</span>
           </div>
           <p className="text-3xl font-mono font-black text-white mt-4">
-            {summary ? (summary.avgComplianceRate * 100).toFixed(1) : '98.2'}<span className="text-lg text-slate-500">%</span>
+            {summary?.avgComplianceRate !== undefined ? (summary.avgComplianceRate * 100).toFixed(1) : '—'}
+            <span className="text-lg text-slate-500">%</span>
           </p>
           <p className="text-xs text-slate-400 mt-2">Overall platform compliance matrix</p>
         </div>
@@ -231,18 +223,21 @@ export default function Analytics() {
             <span className="text-xs uppercase tracking-wider font-bold">Interpretability Fidelity</span>
           </div>
           <p className="text-3xl font-mono font-black text-white mt-4">
-            {summary ? (summary.avgTransparencyIndex * 100).toFixed(1) : '100.0'}<span className="text-lg text-slate-500">%</span>
+            {summary?.avgTransparencyIndex !== undefined ? (summary.avgTransparencyIndex * 100).toFixed(1) : '—'}
+            <span className="text-lg text-slate-500">%</span>
           </p>
-          <p className="text-xs text-slate-400 mt-2">White-box reasoning trace fidelity ($\tau = 1.0$)</p>
+          <p className="text-xs text-slate-400 mt-2">Mean reasoning trace interpretability</p>
         </div>
 
         <div className="glass-panel p-6 shadow-xl border-t-4 border-t-blue-500 bg-slate-900/60">
           <div className="flex items-center gap-3 text-slate-400 mb-2">
             <Clock className="w-5 h-5 text-blue-400" />
-            <span className="text-xs uppercase tracking-wider font-bold">Procedural Calibration Latency</span>
+            <span className="text-xs uppercase tracking-wider font-bold">Total Audited Decisions</span>
           </div>
-          <p className="text-3xl font-mono font-black text-white mt-4">1.49<span className="text-lg text-slate-500">ms</span></p>
-          <p className="text-xs text-slate-400 mt-2">Average sub-2ms threshold adaptation delay</p>
+          <p className="text-3xl font-mono font-black text-white mt-4">
+            {summary?.totalDecisions ?? '—'}
+          </p>
+          <p className="text-xs text-slate-400 mt-2">Logged decisions in active workspace</p>
         </div>
       </div>
 
@@ -293,7 +288,7 @@ export default function Analytics() {
       <div className="p-4 bg-blue-500/5 rounded-xl border border-blue-500/20">
         <p className="text-xs text-slate-400 italic flex items-center gap-2">
           <Globe className="w-4 h-4 text-primary shrink-0" />
-          <span>Visualizations are grounded in real held-out test evaluations from genuine empirical datasets.</span>
+          <span>Visualizations reflect held-out test evaluations generated by train_and_seed_real_models.py.</span>
         </p>
       </div>
 

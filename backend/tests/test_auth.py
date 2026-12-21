@@ -1,6 +1,10 @@
-"""Tests for authentication routes, JWT tokens, and RBAC privilege separation."""
+"""Tests for authentication routes, JWT verification, and RBAC privilege separation."""
 
+import base64
+import json
 import uuid
+from datetime import datetime, timezone, timedelta
+import jwt as pyjwt
 import pytest
 
 
@@ -27,7 +31,7 @@ def test_register_short_password(client):
 
 
 def test_register_success(client):
-    """Successful registration creates user and returns JWT token."""
+    """Successful registration creates user as VIEWER and returns JWT token."""
     unique_email = f"test_{uuid.uuid4().hex[:8]}@example.com"
     res = client.post(
         "/api/auth/register",
@@ -38,6 +42,36 @@ def test_register_success(client):
     assert "token" in data
     assert "user" in data
     assert data["user"]["email"] == unique_email
+    assert data["user"]["role"] == "VIEWER"
+
+
+@pytest.mark.parametrize("email_prefix", ["admin@neurocloak.com", "thanvikreddy2@gmail.com"])
+def test_register_former_admin_emails_get_viewer_only(client, email_prefix):
+    """Registering formerly whitelisted admin emails must assign VIEWER role, never ADMIN."""
+    local, domain = email_prefix.split("@")
+    email = f"{local}"
+    # If already registered in persistent DB, test a fresh domain or skip duplicate cleanly
+    res = client.post(
+        "/api/auth/register",
+        json={"email": email_prefix, "password": "supersecretpassword123"},
+    )
+    if res.status_code == 400 and res.get_json().get("error") == "User already exists":
+        # Create unique variant with same local part to verify no hardcoded promotion
+        res = client.post(
+            "/api/auth/register",
+            json={"email": f"{local}+{uuid.uuid4().hex[:6]}@{domain}", "password": "supersecretpassword123"},
+        )
+    assert res.status_code == 201
+    data = res.get_json()
+    assert data["user"]["role"] == "VIEWER"
+
+    # Verify this newly registered user cannot perform admin actions
+    admin_res = client.post(
+        "/api/systems/",
+        headers={"Authorization": f"Bearer {data['token']}"},
+        json={"name": "Unauthorized System", "domain": "finance"},
+    )
+    assert admin_res.status_code == 403
 
 
 def test_login_invalid_credentials(client):
@@ -57,6 +91,88 @@ def test_auth_me_unauthorized(client):
     assert res.status_code == 401
 
 
+def test_forged_token_rejected_with_401(client):
+    """Tokens signed with an attacker key (including Firebase-shaped claims) must return 401."""
+    forged_token = pyjwt.encode(
+        {
+            "sub": "forged-admin-uid",
+            "userId": "forged-admin-uid",
+            "email": "thanvikreddy2@gmail.com",
+            "iss": "https://securetoken.google.com/neurocloak",
+            "aud": "neurocloak",
+            "role": "ADMIN",
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        },
+        "attacker-random-signing-key",
+        algorithm="HS256",
+    )
+
+    me_res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {forged_token}"})
+    assert me_res.status_code == 401
+
+    sys_res = client.post(
+        "/api/systems/",
+        headers={"Authorization": f"Bearer {forged_token}"},
+        json={"name": "Forged Admin System", "domain": "finance"},
+    )
+    assert sys_res.status_code == 401
+
+
+def test_unsigned_alg_none_token_rejected_with_401(client):
+    """Unsigned JWTs (alg=none) must be rejected with 401."""
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "none", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"userId": "forged-uid", "role": "ADMIN", "iss": "https://securetoken.google.com/neurocloak"}).encode()
+    ).rstrip(b"=").decode()
+    unsigned_token = f"{header}.{payload}."
+
+    res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {unsigned_token}"})
+    assert res.status_code == 401
+
+
+def test_socket_rejects_forged_token(flask_app, admin_token):
+    """Socket.IO connection handler must reject forged tokens and accept valid signed JWTs."""
+    from services.socket_service import handle_connect
+
+    forged_token = pyjwt.encode(
+        {
+            "sub": "forged-uid",
+            "email": "admin@neurocloak.com",
+            "iss": "https://securetoken.google.com/neurocloak",
+            "aud": "neurocloak",
+        },
+        "wrong-secret-key",
+        algorithm="HS256",
+    )
+
+    with flask_app.test_request_context("/"):
+        assert handle_connect({"token": forged_token}) is False
+        assert handle_connect({"token": admin_token}) is True
+
+
+def test_promote_admin_script(client, flask_app):
+    """One-off promote_admin helper promotes an existing VIEWER to ADMIN."""
+    from scripts.promote_admin import promote_user_to_admin
+
+    email = f"promote_{uuid.uuid4().hex[:8]}@example.com"
+    reg_res = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "supersecurepassword123"},
+    )
+    assert reg_res.status_code == 201
+    assert reg_res.get_json()["user"]["role"] == "VIEWER"
+
+    assert promote_user_to_admin(email) is True
+    assert promote_user_to_admin("missing_user@example.com") is False
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "supersecurepassword123"},
+    )
+    assert login_res.status_code == 200
+    assert login_res.get_json()["user"]["role"] == "ADMIN"
+
+
 def test_auth_me_authorized(client):
     """Authenticated call to /api/auth/me returns caller details."""
     unique_email = f"me_test_{uuid.uuid4().hex[:8]}@example.com"
@@ -72,7 +188,7 @@ def test_auth_me_authorized(client):
     data = res.get_json()
     assert "user" in data
     assert data["user"]["email"] == unique_email
-    assert data["user"]["role"] in ("VIEWER", "ADMIN")
+    assert data["user"]["role"] == "VIEWER"
 
 
 def test_privilege_escalation_viewer_blocked_from_admin(client, viewer_headers):

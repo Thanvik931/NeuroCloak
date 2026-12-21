@@ -75,8 +75,8 @@ export function exportDecisionsToCSV(decisions: DecisionExportItem[], customFile
     const systemName = d.aiSystem?.name || 'NeuroCloak Core CDT';
     const domain = d.aiSystem?.domain || 'finance';
     const status = d.status || 'APPROVED';
-    const confidence = d.confidenceScore !== undefined ? `${(d.confidenceScore * 100).toFixed(1)}%` : '93.8%';
-    const compliance = d.ethicalComplianceRate !== undefined ? `${(d.ethicalComplianceRate * 100).toFixed(1)}%` : '100.0%';
+    const confidence = d.confidenceScore !== undefined ? `${(d.confidenceScore * 100).toFixed(1)}%` : 'N/A';
+    const compliance = d.ethicalComplianceRate !== undefined ? `${(d.ethicalComplianceRate * 100).toFixed(1)}%` : 'N/A';
     const biasCount = d.biasFlags ? d.biasFlags.length : 0;
     const flagged = d.biasFlags ? d.biasFlags.map(f => f.feature || f.biasType).filter(Boolean).join('; ') : 'None';
     const inputPayload = d.inputData ? JSON.stringify(d.inputData) : '{}';
@@ -128,20 +128,28 @@ export function exportAnalyticsSummaryCSV(benchmarks: any, recentDecisions: Deci
 
   modelKeys.forEach((key) => {
     const m = models[key];
+    const fmtPct = (v: any) => (v !== null && v !== undefined ? `${v}%` : 'N/A');
+    const fmtVal = (v: any) => (v !== null && v !== undefined ? v : 'N/A');
+    const thetaStr = m.calibrated_thresholds
+      ? `prot=${m.calibrated_thresholds.protected}, priv=${m.calibrated_thresholds.privileged}`
+      : fmtVal(m.calibrated_threshold_theta);
+    const deltaStr = m.disparity_reduction_pct !== undefined && m.disparity_reduction_pct !== null
+      ? `${m.disparity_reduction_pct >= 0 ? '+' : ''}${m.disparity_reduction_pct}%`
+      : fmtVal(m.disparity_reduction_delta);
     rows.push([
       escapeCSV(key.toUpperCase()),
-      escapeCSV(m.model_name || 'RandomForestClassifier'),
-      escapeCSV(m.dataset || 'Empirical Held-Out Split'),
-      escapeCSV(m.test_sample_count || 200),
-      escapeCSV(`${m.accuracy}%`),
-      escapeCSV(`${m.precision}%`),
-      escapeCSV(`${m.recall}%`),
-      escapeCSV(m.f1_score),
-      escapeCSV(m.roc_auc),
-      escapeCSV(`${m.baseline_disparity_pct}%`),
-      escapeCSV(`${m.repaired_disparity_pct}%`),
-      escapeCSV(m.disparity_reduction_delta),
-      escapeCSV(m.calibrated_threshold_theta),
+      escapeCSV(m.model_name || 'N/A'),
+      escapeCSV(m.dataset_name || m.dataset || 'N/A'),
+      escapeCSV(fmtVal(m.test_sample_count)),
+      escapeCSV(fmtPct(m.accuracy)),
+      escapeCSV(fmtPct(m.precision)),
+      escapeCSV(fmtPct(m.recall)),
+      escapeCSV(fmtVal(m.f1_score)),
+      escapeCSV(fmtVal(m.roc_auc)),
+      escapeCSV(fmtPct(m.baseline_disparity_pct)),
+      escapeCSV(fmtPct(m.repaired_disparity_pct)),
+      escapeCSV(deltaStr),
+      escapeCSV(thetaStr),
     ].join(','));
   });
 
@@ -150,10 +158,10 @@ export function exportAnalyticsSummaryCSV(benchmarks: any, recentDecisions: Deci
   const decHeaders = ['ID', 'AI System', 'Status', 'Compliance', 'Date'].join(',');
   const decRows = recentDecisions.slice(0, 20).map((d) => [
     escapeCSV(d.decisionId || d.id || d._id),
-    escapeCSV(d.aiSystem?.name || 'CDT-09'),
-    escapeCSV(d.status || 'APPROVED'),
-    escapeCSV(`${((d.ethicalComplianceRate || 1.0) * 100).toFixed(0)}%`),
-    escapeCSV(d.createdAt || new Date().toISOString())
+    escapeCSV(d.aiSystem?.name || 'N/A'),
+    escapeCSV(d.status || 'N/A'),
+    escapeCSV(d.ethicalComplianceRate !== undefined ? `${(d.ethicalComplianceRate * 100).toFixed(0)}%` : 'N/A'),
+    escapeCSV(d.createdAt || '')
   ].join(','));
 
   const fullCsv = [

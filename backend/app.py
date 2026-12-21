@@ -23,6 +23,7 @@ Config.validate()
 
 # ── Create Flask app ─────────────────────────────────────────────────
 app = Flask(__name__)
+app.url_map.strict_slashes = False
 app.config["SECRET_KEY"] = Config.JWT_SECRET
 app.config["DEBUG"] = False
 app.config["TESTING"] = False

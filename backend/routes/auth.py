@@ -40,8 +40,8 @@ def register():
         if existing:
             return jsonify({"error": "User already exists"}), 400
 
-        # Assign ADMIN role if email matches Config.ADMIN_EMAILS, otherwise VIEWER
-        assigned_role = "ADMIN" if email in Config.ADMIN_EMAILS else "VIEWER"
+        # All newly registered users start with least-privilege VIEWER role
+        assigned_role = "VIEWER"
 
         password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(12)).decode("utf-8")
         user = UserModel.create_user(email, password_hash, assigned_role)

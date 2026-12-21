@@ -83,8 +83,12 @@ def simulate():
         if isinstance(input_data, dict):
             if "_auto_repair_enabled" in body and "_auto_repair_enabled" not in input_data:
                 input_data["_auto_repair_enabled"] = body["_auto_repair_enabled"]
+            if "_battle_mode" in body and "_battle_mode" not in input_data:
+                input_data["_battle_mode"] = body["_battle_mode"]
             if "_bias_injection_probability" in body and "_bias_injection_probability" not in input_data:
                 input_data["_bias_injection_probability"] = body["_bias_injection_probability"]
+            if "_threshold_calibration" in body and "_threshold_calibration" in input_data:
+                pass
             if "_threshold_calibration" in body and "_threshold_calibration" not in input_data:
                 input_data["_threshold_calibration"] = body["_threshold_calibration"]
 
@@ -142,16 +146,20 @@ def simulate():
         cache_delete("analytics:summary")
         cache_delete("analytics:metrics")
 
-        # Build response matching original shape
+        # Build response matching original shape with JSON-safe serialized subdocuments
         response = {
             **populated,
-            "reasoningTrace": sim_result["reasoningTrace"],
-            "ethicsChecks": sim_result["ethicsChecks"],
-            "biasFlags": sim_result["biasFlags"],
+            "modelProbability": sim_result.get("modelProbability"),
+            "appliedThreshold": sim_result.get("appliedThreshold"),
+            "reasoningTrace": serialize_docs(sim_result["reasoningTrace"]),
+            "ethicsChecks": serialize_docs(sim_result["ethicsChecks"]),
+            "biasFlags": serialize_docs(sim_result["biasFlags"]),
             "disparityReduction": sim_result.get("disparityReduction", 0.0),
         }
         return jsonify(response), 201
 
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         print(f"Simulation error: {e}")
         return jsonify({"error": "Internal server error"}), 500

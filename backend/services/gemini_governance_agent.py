@@ -193,22 +193,27 @@ def tool_get_decision_trace(decision_id: str) -> Dict[str, Any]:
                 "durationMs": s.get("durationMs", 0),
             })
 
-        # Fetch bias flags
+        # Fetch bias flags using real biasflags schema
         flags = []
         for f in db["biasflags"].find({"decisionId": actual_id}):
             flags.append({
-                "feature": f.get("feature", "unknown"),
-                "disparityScore": round(float(f.get("disparityScore", 0.0)), 4),
+                "biasType": f.get("biasType", "unknown"),
+                "severity": f.get("severity", "medium"),
                 "description": f.get("description", ""),
+                "corrected": bool(f.get("corrected", False)),
+                "correctionNote": f.get("correctionNote"),
             })
 
-        # Fetch ethics checks
+        # Fetch ethics checks using real ethicschecks + governancerules schema
         ethics = []
         for e in db["ethicschecks"].find({"decisionId": actual_id}):
+            rule_doc = db["governancerules"].find_one({"_id": e.get("ruleId")}) if e.get("ruleId") else None
             ethics.append({
-                "ruleName": e.get("ruleName", "Safety Constraint"),
+                "ruleId": str(e.get("ruleId", "")),
+                "ruleName": rule_doc.get("name", "Governance Rule") if rule_doc else "Governance Rule",
+                "category": rule_doc.get("category", "general") if rule_doc else "general",
                 "passed": bool(e.get("passed", True)),
-                "details": e.get("details", ""),
+                "reason": e.get("reason", ""),
             })
 
         return {
@@ -343,7 +348,8 @@ def _deterministic_governance_fallback(message: str, history: Optional[List[Dict
             ("\n".join(steps_table_rows) if steps_table_rows else "| All Layers | Nominal Execution | `95.0%` | 24ms |")
         )
 
-        repair_badge = "RECALIBRATED & VERIFIED" if (self_repair and self_repair > 0) else "NOMINAL"
+        repair_badge = "RECALIBRATED" if (self_repair and self_repair > 0) else "NOMINAL"
+        disparity_sign = "+" if disparity_red >= 0 else ""
         return f"""### 🛡️ NeuroCloak Neuro-Symbolic Decision Audit Trace
 **Decision ID:** `{trace['decisionId']}`  
 **AI System:** **{trace['systemName']}** (`{trace['domain']}` domain)  
@@ -354,24 +360,23 @@ def _deterministic_governance_fallback(message: str, history: Optional[List[Dict
 #### 🔬 4-Layer CDT Neuro-Symbolic Architecture Audit
 1. **Layer 1: Real ML Inference Engine**
    - Empirical Confidence: **{trace['confidenceScore'] * 100:.2f}%**
-   - Model Attribution: Verified with directional feature attributions.
+   - Model Attribution: Evaluated with directional feature attributions.
 2. **Layer 2: Protected Attribute Disparity Audit**
-   - Demographic Parity Disparity Reduction: **+{disparity_red:.2f}%**
+   - Empirical Test Disparity Change: **{disparity_sign}{disparity_red:.2f}%**
    - Active Bias Flags: **{len(bias_flags)} detected**
 3. **Layer 3: Symbolic Ethical Constraints**
    - Ethical Compliance Rate: **{trace['ethicalComplianceRate'] * 100:.2f}%**
    - Regulatory Transparency Index: **{trace['transparencyIndex'] * 100:.2f}%**
-4. **Layer 4: AutoRepair Dynamic Threshold Recalibration**
+4. **Layer 4: AutoRepair Threshold Calibration**
    - Status: **{repair_badge}**
    - AutoRepair Efficiency: **{f'{self_repair * 100:.2f}%' if self_repair is not None else 'N/A'}**
-   - Decision Boundary: Adjusted against out-of-fold calibration ($\\theta_{{\\text{{OOF}}}} = 0.4910$).
 
 ---
 
 #### 📋 Execution Trace Steps
 {steps_table}
 
-> **Audit Finding:** The decision has passed deterministic multi-layer governance checks with full auditable cryptographic lineage.
+> **Audit Note:** Reasoning steps, ethics checks, and bias flags are read directly from the stored decision trace in MongoDB.
 """
 
     # 2. AI Systems inventory & performance
@@ -466,7 +471,7 @@ Welcome! I am your **NeuroCloak Chief AI Governance Officer**. I continuously mo
 - **Monitored Models:** **{len(systems)} active systems** (Healthcare, Finance, Industrial)
 - **Recent Audits Recorded:** **{len(recent)} recent decisions** indexed
 - **Open Anomalies:** **{len(unresolved_alerts)} unresolved alerts**
-- **Neuro-Symbolic Engine:** 4-Layer CDT with Dynamic AutoRepair ($\theta_{{\\text{{OOF}}}} = 0.4910$)
+- **Neuro-Symbolic Engine:** 4-Layer CDT with Validation-Tuned Group Thresholds
 
 ---
 

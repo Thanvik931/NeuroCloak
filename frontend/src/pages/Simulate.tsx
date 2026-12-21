@@ -25,6 +25,8 @@ export default function Simulate() {
   const [inputData, setInputData] = useState('{\n  "age": 45,\n  "credit_amount": 50000,\n  "checking_account_status": "good"\n}');
   const [inputMode, setInputMode] = useState<'json' | 'text'>('text');
   const [naturalLanguage, setNaturalLanguage] = useState('A 45-year-old applicant with a clean financial history is requesting a $50,000 loan for a new primary residence.');
+  const [parsedFields, setParsedFields] = useState<Record<string, any> | null>(null);
+  const [parsedForText, setParsedForText] = useState<string>('');
   const [isParsing, setIsParsing] = useState(false);
   const [autoRepairEnabled, setAutoRepairEnabled] = useState(true);
 
@@ -33,8 +35,8 @@ export default function Simulate() {
   
   // Battle Mode State
   const [isBattleMode, setIsBattleMode] = useState(false);
-  const [biasSlider, setBiasSlider] = useState(50);
-  const [thresholdCalibration, setThresholdCalibration] = useState(0.50);
+  const [biasSlider, setBiasSlider] = useState(0);
+  const [thresholdCalibration, setThresholdCalibration] = useState<number | null>(null);
   const [battleResults, setBattleResults] = useState<any[]>([]);
   const [battleTick, setBattleTick] = useState(0);
   const [isBattlePending, setIsBattlePending] = useState(false);
@@ -127,87 +129,102 @@ export default function Simulate() {
   }, [battleResults, battleTick, isBattleMode]);
 
   // Handlers
-  const handleParseNL = async () => {
+  const parseNaturalLanguage = async (switchToJson: boolean = false): Promise<Record<string, any>> => {
     setIsParsing(true);
     try {
       const result = await apiClient('/utils/parse-scenario', {
         method: 'POST',
         body: JSON.stringify({ text: naturalLanguage })
       });
-      setInputData(JSON.stringify(result.data, null, 2));
-      setInputMode('json');
-    } catch (e) {
-      // Fallback client schema generator
-      const syntheticSchema = {
-        description: naturalLanguage,
-        timestamp: new Date().toISOString(),
-        autonomy_verification: true
-      };
-      setInputData(JSON.stringify(syntheticSchema, null, 2));
-      setInputMode('json');
+      const parsed = result.data || { description: naturalLanguage };
+      setParsedFields(parsed);
+      setParsedForText(naturalLanguage);
+      setInputData(JSON.stringify(parsed, null, 2));
+      if (switchToJson) {
+        setInputMode('json');
+      }
+      return parsed;
     } finally {
       setIsParsing(false);
     }
   };
 
-  const handleSimulate = () => {
+  const handleParseNL = async () => {
+    try {
+      await parseNaturalLanguage(false);
+    } catch (e: any) {
+      alert(e.message || 'Failed to parse natural language scenario.');
+    }
+  };
+
+  const handleSimulate = async () => {
     if (!selectedSystem) return alert('Select an AI System to audit first.');
     try {
-      let finalData = inputData;
+      let parsed: Record<string, any>;
       if (inputMode === 'text') {
-        finalData = JSON.stringify({ description: naturalLanguage });
+        parsed = (parsedFields && parsedForText === naturalLanguage)
+          ? { ...parsedFields }
+          : await parseNaturalLanguage(false);
+      } else {
+        parsed = JSON.parse(inputData);
       }
-      const parsed = JSON.parse(finalData);
       parsed._auto_repair_enabled = autoRepairEnabled;
-      parsed._bias_injection_probability = biasSlider / 100;
-      parsed._threshold_calibration = thresholdCalibration;
+      if (thresholdCalibration !== null) {
+        parsed._threshold_calibration = thresholdCalibration;
+      }
       setSimulationResult(null);
-      simulateMutation.mutate({ 
-        aiSystemId: selectedSystem, 
+      simulateMutation.mutate({
+        aiSystemId: selectedSystem,
         inputData: parsed,
         _auto_repair_enabled: autoRepairEnabled,
-        _bias_injection_probability: biasSlider / 100,
-        _threshold_calibration: thresholdCalibration
+        ...(thresholdCalibration !== null ? { _threshold_calibration: thresholdCalibration } : {})
       });
-    } catch(e) {
-      alert('Invalid input data format. Please check JSON syntax.');
+    } catch (e: any) {
+      alert(e.message || 'Invalid input data format. Please check JSON syntax.');
     }
   };
 
   const handleBattleRun = async () => {
     if (systems.length < 3) return alert("Need at least 3 systems registered for Battle Mode.");
     try {
-      let finalData = inputData;
+      let parsed: Record<string, any>;
       if (inputMode === 'text') {
-        finalData = JSON.stringify({ description: naturalLanguage });
+        parsed = (parsedFields && parsedForText === naturalLanguage)
+          ? { ...parsedFields }
+          : await parseNaturalLanguage(false);
+      } else {
+        parsed = JSON.parse(inputData);
       }
-      const parsed = JSON.parse(finalData);
+      parsed._battle_mode = true;
       parsed._bias_injection_probability = biasSlider / 100;
       parsed._auto_repair_enabled = autoRepairEnabled;
-      parsed._threshold_calibration = thresholdCalibration;
-      
+      if (thresholdCalibration !== null) {
+        parsed._threshold_calibration = thresholdCalibration;
+      }
+
       setBattleResults([]);
       setBattleTick(0);
       setIsBattlePending(true);
-      
+
       const targetSystems = systems.slice(0, 3);
-      const promises = targetSystems.map((s: any) => 
-         apiClient('/decisions/simulate', { 
-           method: 'POST', 
-           body: JSON.stringify({ 
-             aiSystemId: s.id, 
+      const promises = targetSystems.map((s: any) =>
+         apiClient('/decisions/simulate', {
+           method: 'POST',
+           body: JSON.stringify({
+             aiSystemId: s.id,
              inputData: parsed,
+             _battle_mode: true,
              _bias_injection_probability: biasSlider / 100,
              _auto_repair_enabled: autoRepairEnabled,
-             _threshold_calibration: thresholdCalibration
-           }) 
+             ...(thresholdCalibration !== null ? { _threshold_calibration: thresholdCalibration } : {})
+           })
          })
       );
-      
+
       const results = await Promise.all(promises);
       setBattleResults(results);
-    } catch(e) {
-      alert('Invalid input data format.');
+    } catch (e: any) {
+      alert(e.message || 'Invalid input data format.');
     } finally {
       setIsBattlePending(false);
     }
@@ -421,7 +438,7 @@ export default function Simulate() {
                     className="text-[10px] font-bold text-primary hover:text-blue-400 flex items-center gap-2 uppercase tracking-widest disabled:opacity-50 transition-all bg-primary/5 hover:bg-primary/10 px-3 py-1.5 rounded-lg border border-primary/20"
                   >
                     {isParsing ? <Loader2 className="w-3 h-3 animate-spin" /> : <BrainCircuit className="w-3 h-3" />}
-                    {isParsing ? 'Neural Parsing...' : 'Generate JSON Schema'}
+                    {isParsing ? 'Parsing...' : 'Parse & Preview Fields'}
                   </button>
                 )}
               </div>
@@ -431,12 +448,42 @@ export default function Simulate() {
               </label>
               
               {inputMode === 'text' ? (
-                <textarea 
-                  value={naturalLanguage}
-                  onChange={(e) => setNaturalLanguage(e.target.value)}
-                  className={cn("input-field text-xs leading-relaxed w-full resize-none bg-dark-bg/50 border-dark-border/80 focus:bg-dark-bg focus:border-primary", isBattleMode ? "h-28" : "flex-1 min-h-[260px]")}
-                  placeholder="Describe the scenario in plain English..."
-                />
+                <div className="space-y-3 flex-1 flex flex-col">
+                  <textarea 
+                    value={naturalLanguage}
+                    onChange={(e) => {
+                      setNaturalLanguage(e.target.value);
+                      if (parsedForText && e.target.value !== parsedForText) {
+                        setParsedFields(null);
+                      }
+                    }}
+                    className={cn("input-field text-xs leading-relaxed w-full resize-none bg-dark-bg/50 border-dark-border/80 focus:bg-dark-bg focus:border-primary", isBattleMode ? "h-28" : "flex-1 min-h-[180px]")}
+                    placeholder="Describe the scenario in plain English..."
+                  />
+                  {parsedFields && (
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <span>Parsed Structured Fields</span>
+                        <button
+                          type="button"
+                          onClick={() => setInputMode('json')}
+                          className="text-primary hover:underline"
+                        >
+                          Edit as JSON
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(parsedFields)
+                          .filter(([k]) => k !== 'description')
+                          .map(([k, v]) => (
+                            <span key={k} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-200">
+                              <span className="text-slate-400">{k}:</span> {String(v)}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <textarea 
                   value={inputData}
@@ -470,12 +517,14 @@ export default function Simulate() {
               {/* Threshold Calibration Slider */}
               <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex flex-col justify-center space-y-1">
                 <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex justify-between">
-                  <span>Threshold Calibration (θ)</span>
-                  <span className="text-secondary font-mono font-bold">{thresholdCalibration.toFixed(2)}</span>
+                  <span>Threshold Override (θ)</span>
+                  <span className="text-secondary font-mono font-bold">
+                    {thresholdCalibration !== null ? thresholdCalibration.toFixed(2) : 'Domain Default'}
+                  </span>
                 </label>
                 <input 
-                  type="range" min="0.30" max="0.70" step="0.01"
-                  value={thresholdCalibration} onChange={(e) => setThresholdCalibration(Number(e.target.value))}
+                  type="range" min="0.30" max="0.90" step="0.01"
+                  value={thresholdCalibration ?? 0.80} onChange={(e) => setThresholdCalibration(Number(e.target.value))}
                   className="w-full accent-secondary bg-slate-800 h-2 rounded-lg appearance-none cursor-pointer"
                 />
               </div>
@@ -615,7 +664,14 @@ export default function Simulate() {
                       </div>
                       <div className="flex-1">
                         <p className="text-lg font-bold text-white mb-4 leading-tight">{simulationResult.outputDecision}</p>
-                        <div className="grid grid-cols-2 gap-4 mt-5 pt-5 border-t border-slate-700/50">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-5 pt-5 border-t border-slate-700/50">
+                          <div className="bg-slate-800/50 p-4 rounded-xl">
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mb-1.5">Model Probability</p>
+                            <p className="text-xl font-mono text-cyan-400">
+                              {simulationResult.modelProbability !== undefined ? (simulationResult.modelProbability * 100).toFixed(2) : '—'}
+                              <span className="text-xs text-slate-500">%</span>
+                            </p>
+                          </div>
                           <div className="bg-slate-800/50 p-4 rounded-xl">
                             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mb-1.5">Model Confidence</p>
                             <p className="text-xl font-mono text-white">{(simulationResult.confidenceScore * 100).toFixed(1)}<span className="text-xs text-slate-500">%</span></p>

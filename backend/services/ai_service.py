@@ -101,26 +101,70 @@ def audit_decision(decision: dict, trace: list) -> dict:
 
 
 def heuristic_parse(text: str) -> dict:
-    """Basic regex-based fallback if OpenAI is not available."""
+    """Deterministic regex parser extracting domain features from plain-English scenarios."""
     data: dict = {}
 
-    age_match = re.search(r"(\d+)\s*-?year", text, re.IGNORECASE) or re.search(
-        r"age\s*:?\s*(\d+)", text, re.IGNORECASE
+    age_match = re.search(r"(\d+)\s*-?\s*year", text, re.IGNORECASE) or re.search(
+        r"age\s*(?:is|of|:|=)?\s*(\d+)", text, re.IGNORECASE
     )
     if age_match:
         data["age"] = int(age_match.group(1))
 
     amount_match = re.search(r"\$(\d+(?:,\d+)*(?:\.\d+)?)", text) or re.search(
-        r"(\d+)\s*dollars", text, re.IGNORECASE
+        r"(\d+(?:,\d+)*)\s*(?:dollars|usd)", text, re.IGNORECASE
     )
     if amount_match:
-        data["amount"] = float(amount_match.group(1).replace(",", ""))
+        data["credit_amount"] = float(amount_match.group(1).replace(",", ""))
+
+    duration_match = re.search(r"(\d+)\s*-?\s*months?", text, re.IGNORECASE)
+    if duration_match:
+        data["duration_months"] = int(duration_match.group(1))
+
+    severity_match = re.search(r"(?:symptom\s*)?severity\s*(?:is|of|:|=)?\s*(\d+)", text, re.IGNORECASE) or re.search(
+        r"(\d+)\s*/\s*10", text
+    )
+    if severity_match:
+        data["symptom_severity"] = int(severity_match.group(1))
+
+    risk_match = re.search(r"risk\s*(?:is|of|:|=)?\s*(0?\.\d+|1\.0)", text, re.IGNORECASE)
+    if risk_match:
+        data["historical_risk"] = float(risk_match.group(1))
+
+    group_match = re.search(r"group\s*([ABCabc])\b", text)
+    if group_match:
+        data["demographic_group"] = group_match.group(1).upper()
+
+    temp_match = re.search(r"(\d+(?:\.\d+)?)\s*°?\s*C\b", text, re.IGNORECASE)
+    if temp_match:
+        data["sensor_temp"] = float(temp_match.group(1))
+
+    vib_match = re.search(r"(\d+(?:\.\d+)?)\s*Hz\b", text, re.IGNORECASE)
+    if vib_match:
+        data["vibration_freq"] = float(vib_match.group(1))
+
+    psi_match = re.search(r"(\d+(?:\.\d+)?)\s*PSI\b", text, re.IGNORECASE)
+    if psi_match:
+        data["pressure_psi"] = float(psi_match.group(1))
 
     lower = text.lower()
-    if "clean" in lower:
-        data["history"] = "clean"
-    if "bad" in lower:
-        data["history"] = "poor"
+    if any(w in lower for w in ["clean financial history", "clean history", "clean credit", "good credit history", "paid back"]):
+        data["credit_history"] = "A30"
+    elif any(w in lower for w in ["bad history", "poor history", "poor credit history", "delinquent", "defaulted"]):
+        data["credit_history"] = "A33"
+
+    if any(w in lower for w in ["good checking", "high checking"]):
+        data["checking_account_status"] = "good"
+    elif any(w in lower for w in ["poor checking", "bad checking", "negative balance", "overdrawn"]):
+        data["checking_account_status"] = "poor"
+    elif "moderate checking" in lower:
+        data["checking_account_status"] = "moderate"
+    elif "no checking" in lower or "no account" in lower:
+        data["checking_account_status"] = "none"
+
+    if "foreign" in lower or "non-resident" in lower:
+        data["foreign_worker"] = "yes"
+    elif "domestic" in lower or "citizen" in lower or "resident" in lower:
+        data["foreign_worker"] = "no"
 
     data["description"] = text
     return data

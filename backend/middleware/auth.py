@@ -1,9 +1,7 @@
-"""Authentication middleware – replaces middleware/auth.ts.
+"""Authentication middleware.
 
-Provides a ``login_required`` decorator and a ``require_role`` decorator
-that mirror the Express middleware exactly:
-  1. Try verifying as an internal JWT
-  2. Fall back to decoding (without verification) a Firebase ID token
+Provides ``login_required`` and ``require_role`` decorators that strictly
+verify signed HS256 internal JWT tokens. Unverified tokens are always rejected.
 """
 
 from functools import wraps
@@ -13,60 +11,17 @@ from config import Config
 
 
 def _extract_user_from_token(token: str) -> dict | None:
-    """Attempt to decode the bearer token and return user info."""
-    # 1. Try internal JWT (verified)
+    """Verify the HS256 bearer token and return user info, or None if invalid."""
     try:
         decoded = pyjwt.decode(token, Config.JWT_SECRET, algorithms=["HS256"])
+        user_id = decoded.get("userId")
+        if not user_id:
+            return None
         return {
-            "userId": str(decoded["userId"]),
+            "userId": str(user_id),
             "role": decoded.get("role", "VIEWER"),
         }
-    except (pyjwt.InvalidTokenError, KeyError):
-        pass
-
-    # 2. Try Firebase ID token (decoded)
-    try:
-        decoded = pyjwt.decode(token, options={"verify_signature": False})
-        if not decoded:
-            return None
-
-        iss = decoded.get("iss", "")
-        aud = decoded.get("aud", "")
-        is_firebase = (
-            "firebase" in iss
-            or "google.com" in iss
-            or "neurocloak" in str(aud)
-        )
-
-        if is_firebase:
-            user_id = decoded.get("sub") or decoded.get("user_id")
-            email = (decoded.get("email") or "").strip().lower()
-
-            # Enforce least-privilege: check DB or strict admin email whitelist
-            from models import user as UserModel
-            user_doc = None
-            if email:
-                user_doc = UserModel.find_by_email(email)
-            if not user_doc and user_id:
-                user_doc = UserModel.find_by_id(user_id)
-
-            if user_doc and "role" in user_doc:
-                role = user_doc["role"]
-            elif email and email in Config.ADMIN_EMAILS:
-                role = "ADMIN"
-            else:
-                role = "VIEWER"
-
-            return {
-                "userId": str(user_doc["_id"]) if user_doc else user_id,
-                "email": email,
-                "role": role,
-            }
-
-        print(f"Rejected Auth Token Structure: iss={iss}, aud={aud}")
-        return None
-    except Exception as e:
-        print(f"Token decoding error: {e}")
+    except (pyjwt.InvalidTokenError, KeyError, TypeError):
         return None
 
 

@@ -21,7 +21,6 @@ import {
   Scale
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
-import empiricalBenchmarks from '../data/empirical_benchmarks.json';
 
 const HealthScoreDisplay = ({ systemId }: { systemId: string }) => {
   const { data, isLoading } = useQuery({
@@ -81,6 +80,12 @@ export default function Systems() {
     queryFn: () => apiClient('/systems')
   });
 
+  const { data: benchmarksData } = useQuery({
+    queryKey: ['analytics-benchmarks'],
+    queryFn: () => apiClient('/analytics/benchmarks').catch(() => null)
+  });
+  const benchmarkModels = benchmarksData?.data?.models || {};
+
   const addMutation = useMutation({
     mutationFn: (data: any) => apiClient('/systems', { method: 'POST', body: JSON.stringify(data) }),
     onSuccess: () => {
@@ -112,7 +117,7 @@ export default function Systems() {
   });
 
   const activeBenchmark = inspectedDomain
-    ? (empiricalBenchmarks.models as any)[inspectedDomain]
+    ? benchmarkModels[inspectedDomain]
     : null;
 
   return (
@@ -177,7 +182,7 @@ export default function Systems() {
         ) : systems.map((system: any) => {
           const isPaused = pausedSystems[system.id];
           const domainKey = (system.domain || '').toLowerCase();
-          const hasBench = Boolean((empiricalBenchmarks.models as any)[domainKey]);
+          const hasBench = Boolean(benchmarkModels[domainKey]);
 
           return (
             <div key={system.id} className="glass-panel p-6 shadow-xl border border-slate-800 hover:border-primary/50 transition-all group flex flex-col relative overflow-hidden">
@@ -222,15 +227,21 @@ export default function Systems() {
               <div className="grid grid-cols-3 gap-2.5 mb-4 relative z-10">
                 <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2 flex flex-col items-center justify-center">
                   <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Test Accuracy</span>
-                  <span className="text-xs font-mono text-cyan-400 font-bold">{system.accuracy ? `${system.accuracy}%` : '73.5%'}</span>
+                  <span className="text-xs font-mono text-cyan-400 font-bold">
+                    {system.accuracy !== undefined && system.accuracy !== null ? `${system.accuracy}%` : '—'}
+                  </span>
                 </div>
                 <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2 flex flex-col items-center justify-center">
                   <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Fairness</span>
-                  <span className="text-xs font-mono text-emerald-400 font-bold">{system.fairnessScore ? `${system.fairnessScore}%` : '85.5%'}</span>
+                  <span className="text-xs font-mono text-emerald-400 font-bold">
+                    {system.fairnessScore !== undefined && system.fairnessScore !== null && system.fairnessScore > 0 ? `${system.fairnessScore}%` : 'N/A'}
+                  </span>
                 </div>
                 <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2 flex flex-col items-center justify-center">
                   <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Dataset Size</span>
-                  <span className="text-[11px] font-mono text-slate-300 font-bold">{system.trainingDatasetSize ? `${system.trainingDatasetSize.toLocaleString()} rows` : '1,000 rows'}</span>
+                  <span className="text-[11px] font-mono text-slate-300 font-bold">
+                    {system.trainingDatasetSize ? `${system.trainingDatasetSize.toLocaleString()} rows` : '—'}
+                  </span>
                 </div>
               </div>
 
@@ -336,24 +347,34 @@ export default function Systems() {
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 Protected Attribute Disparity &amp; AutoRepair Audit
               </h4>
-              <p className="text-xs text-slate-300 mb-3">
-                Protected Attribute: <strong className="text-cyan-300">{activeBenchmark.protected_attribute}</strong>
-              </p>
+              {activeBenchmark.fairness_applicable ? (
+                <>
+                  <p className="text-xs text-slate-300 mb-3">
+                    Protected Attribute: <strong className="text-cyan-300">{activeBenchmark.protected_attribute}</strong>
+                  </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Baseline Disparity</span>
-                  <span className="font-mono font-bold text-amber-400 text-sm">{activeBenchmark.baseline_disparity_pct}%</span>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Layer 4 AutoRepair</span>
-                  <span className="font-mono font-bold text-emerald-400 text-sm">{activeBenchmark.repaired_disparity_pct}%</span>
-                </div>
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Disparity Reduction</span>
-                  <span className="font-mono font-bold text-cyan-400 text-sm">+{activeBenchmark.disparity_reduction_pct}%</span>
-                </div>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Baseline Disparity</span>
+                      <span className="font-mono font-bold text-amber-400 text-sm">{activeBenchmark.baseline_disparity_pct}%</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Layer 4 AutoRepair</span>
+                      <span className="font-mono font-bold text-emerald-400 text-sm">{activeBenchmark.repaired_disparity_pct}%</span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 block mb-0.5 uppercase">Disparity Change</span>
+                      <span className={`font-mono font-bold text-sm ${activeBenchmark.disparity_reduction_pct > 0 ? 'text-cyan-400' : 'text-amber-400'}`}>
+                        {activeBenchmark.disparity_reduction_pct >= 0 ? '+' : ''}{activeBenchmark.disparity_reduction_pct}%
+                      </span>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  {activeBenchmark.fairness_note || 'No demographic protected attribute defined for this synthetic dataset.'}
+                </p>
+              )}
             </div>
 
             <div className="mt-5 flex justify-end">

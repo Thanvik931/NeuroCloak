@@ -1,8 +1,11 @@
 """Pytest fixtures for NeuroCloak Backend API & ML Services."""
 
 import os
+import re
 import sys
 from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
+from bson import ObjectId
 import pytest
 import jwt as pyjwt
 
@@ -13,14 +16,167 @@ if backend_dir not in sys.path:
 
 from app import app
 from config import Config
-from lib.mongodb import connect_mongodb
+from lib import mongodb as mongo_mod
+
+
+class _InMemoryCursor:
+    def __init__(self, docs: list[dict]):
+        self._docs = list(docs)
+
+    def sort(self, key_or_list, direction: int = 1):
+        if isinstance(key_or_list, list):
+            for field, d in reversed(key_or_list):
+                self._docs.sort(key=lambda x: str(x.get(field, "")), reverse=(d < 0))
+        else:
+            self._docs.sort(
+                key=lambda x: str(x.get(key_or_list, "")),
+                reverse=(direction < 0),
+            )
+        return self
+
+    def skip(self, n: int):
+        self._docs = self._docs[n:]
+        return self
+
+    def limit(self, n: int):
+        self._docs = self._docs[:n]
+        return self
+
+    def __iter__(self):
+        return iter(self._docs)
+
+
+class _InMemoryCollection:
+    def __init__(self):
+        self._docs: list[dict] = []
+
+    def create_index(self, *args, **kwargs):
+        return None
+
+    @staticmethod
+    def _matches(doc: dict, filt: dict | None) -> bool:
+        if not filt:
+            return True
+        for k, v in filt.items():
+            val = doc.get(k)
+            if isinstance(v, re.Pattern):
+                if not isinstance(val, str) or not v.search(val):
+                    return False
+            elif isinstance(v, dict):
+                for op, target in v.items():
+                    if op == "$ne" and val == target:
+                        return False
+                    if op == "$gte" and (val is None or val < target):
+                        return False
+                    if op == "$lte" and (val is None or val > target):
+                        return False
+                    if op == "$in" and val not in target:
+                        return False
+            else:
+                if val != v:
+                    return False
+        return True
+
+    def insert_one(self, doc: dict):
+        copy = dict(doc)
+        if "_id" not in copy:
+            copy["_id"] = ObjectId()
+        self._docs.append(copy)
+        return SimpleNamespace(inserted_id=copy["_id"])
+
+    def insert_many(self, docs: list[dict]):
+        ids = []
+        for d in docs:
+            res = self.insert_one(d)
+            ids.append(res.inserted_id)
+        return SimpleNamespace(inserted_ids=ids)
+
+    def find_one(self, filt: dict | None = None, sort=None):
+        matches = [dict(d) for d in self._docs if self._matches(d, filt)]
+        if sort:
+            matches = list(_InMemoryCursor(matches).sort(sort))
+        return matches[0] if matches else None
+
+    def find(self, filt: dict | None = None):
+        return _InMemoryCursor([dict(d) for d in self._docs if self._matches(d, filt)])
+
+    def count_documents(self, filt: dict | None = None) -> int:
+        return sum(1 for d in self._docs if self._matches(d, filt))
+
+    def update_one(self, filt: dict, update: dict):
+        matched = 0
+        for d in self._docs:
+            if self._matches(d, filt):
+                matched += 1
+                if "$set" in update:
+                    d.update(update["$set"])
+                break
+        return SimpleNamespace(matched_count=matched)
+
+    def find_one_and_update(self, filt: dict, update: dict, return_document=True):
+        for d in self._docs:
+            if self._matches(d, filt):
+                if "$set" in update:
+                    d.update(update["$set"])
+                return dict(d)
+        return None
+
+    def delete_many(self, filt: dict | None = None):
+        before = len(self._docs)
+        self._docs = [d for d in self._docs if not self._matches(d, filt)]
+        return SimpleNamespace(deleted_count=before - len(self._docs))
+
+    def aggregate(self, pipeline: list):
+        return []
+
+
+class _InMemoryDB:
+    def __init__(self):
+        self._cols: dict[str, _InMemoryCollection] = {}
+
+    def __getitem__(self, name: str) -> _InMemoryCollection:
+        if name not in self._cols:
+            self._cols[name] = _InMemoryCollection()
+        return self._cols[name]
+
+    def __getattr__(self, name: str) -> _InMemoryCollection:
+        return self[name]
+
+
+def _seed_minimal_systems(db):
+    if db["aisystems"].count_documents({}) == 0:
+        now = datetime.now(timezone.utc)
+        for name, domain in [
+            ("CreditApproval-AI (UCI German Credit)", "finance"),
+            ("MedDiag-Vision (Clinical Triage)", "healthcare"),
+            ("Industrial-Telemetry-Monitor", "industrial"),
+        ]:
+            db["aisystems"].insert_one({
+                "name": name,
+                "domain": domain,
+                "description": f"Seeded {domain} system",
+                "isActive": True,
+                "accuracy": 0.0,
+                "precision": 0.0,
+                "recall": 0.0,
+                "fairnessScore": 0.0,
+                "trainingDatasetSize": 0,
+                "createdAt": now,
+                "updatedAt": now,
+            })
 
 
 @pytest.fixture(scope="session")
 def flask_app():
     """Session-scoped Flask application instance."""
     app.config["TESTING"] = True
-    connect_mongodb()
+    try:
+        db = mongo_mod.connect_mongodb()
+    except Exception:
+        # Local offline fallback when no mongod daemon is running
+        db = _InMemoryDB()
+        mongo_mod._db = db
+    _seed_minimal_systems(db)
     return app
 
 

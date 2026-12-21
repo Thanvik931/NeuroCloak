@@ -1,8 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/client';
-import empiricalBenchmarks from '../data/empirical_benchmarks.json';
 import { 
   Activity, 
   ShieldCheck, 
@@ -27,7 +26,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [selectedDomain, setSelectedDomain] = useState<'finance' | 'healthcare' | 'industrial'>('finance');
   const [autoRepairActive, setAutoRepairActive] = useState(true);
-  const [driftValue, setDriftValue] = useState(0.4910);
+  const [driftValue, setDriftValue] = useState(0.50);
   const [showConfusionModal, setShowConfusionModal] = useState(false);
 
   // Live queries
@@ -46,10 +45,17 @@ export default function Dashboard() {
     queryFn: () => apiClient('/analytics/benchmarks').catch(() => null)
   });
 
-  const benchmarks = benchmarksData?.data || empiricalBenchmarks;
-  const currentModelBenchmark = benchmarks?.models?.[selectedDomain] || benchmarks?.models?.finance;
+  const benchmarks = benchmarksData?.data || null;
+  const currentModelBenchmark = benchmarks?.models?.[selectedDomain] || null;
 
   const rawDecisions = decisionsData?.data || [];
+
+  const fmtNum = (val: any, suffix: string = '') =>
+    val !== null && val !== undefined ? `${val}${suffix}` : '—';
+  const fmtSignedPct = (val: any) =>
+    val !== null && val !== undefined ? `${Number(val) >= 0 ? '+' : ''}${Number(val).toFixed(2)}%` : '—';
+  const calibratedProt = currentModelBenchmark?.calibrated_thresholds?.protected;
+  const calibratedPriv = currentModelBenchmark?.calibrated_thresholds?.privileged;
 
   return (
     <div className="space-y-6 pb-12 font-sans animate-in fade-in duration-300">
@@ -64,7 +70,11 @@ export default function Dashboard() {
               Layer 4 AutoRepair: {autoRepairActive ? 'ACTIVE' : 'BYPASS'}
             </span>
             <span className="font-mono text-[11px] text-slate-300 bg-[#191f31] border border-[#23293c] px-2 py-0.5 rounded">
-              θ_OOF = {driftValue.toFixed(4)}, +29.86% Parity
+              {calibratedProt !== undefined
+                ? `θ_prot=${calibratedProt}, θ_priv=${calibratedPriv}, Δ=${fmtSignedPct(currentModelBenchmark?.disparity_reduction_pct)}`
+                : currentModelBenchmark?.is_synthetic
+                ? 'Synthetic (No Protected Attribute)'
+                : 'Loading benchmarks...'}
             </span>
           </div>
 
@@ -157,7 +167,7 @@ export default function Dashboard() {
             <div className="text-xs text-slate-300 font-medium">Ethical Compliance</div>
             <div className="flex items-baseline space-x-2 mt-1">
               <span className="font-mono text-2xl font-bold text-secondary">
-                {summary?.avgComplianceRate ? (summary.avgComplianceRate * 100).toFixed(1) + '%' : '98.4%'}
+                {summary?.avgComplianceRate !== undefined ? `${(summary.avgComplianceRate * 100).toFixed(1)}%` : '—'}
               </span>
               <span className="font-mono text-[10px] text-secondary bg-secondary/10 border border-secondary/30 px-1.5 py-0.5 rounded font-bold">
                 NOMINAL
@@ -184,17 +194,23 @@ export default function Dashboard() {
             <div className="text-xs text-slate-300 font-medium">Disparity Reduction</div>
             <div className="flex items-baseline space-x-2 mt-1">
               <span className="font-mono text-2xl font-bold text-primary">
-                +{currentModelBenchmark?.disparity_reduction_pct || 29.86}%
+                {currentModelBenchmark?.fairness_applicable === false
+                  ? 'N/A'
+                  : fmtSignedPct(currentModelBenchmark?.disparity_reduction_pct)}
               </span>
-              <span className="font-mono text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold">
-                EQUALIZED ODDS
+              <span className="font-mono text-[10px] text-slate-300 bg-slate-800 border border-[#23293c] px-1.5 py-0.5 rounded font-bold">
+                {currentModelBenchmark?.is_synthetic ? 'SYNTHETIC' : 'HELD-OUT TEST'}
               </span>
             </div>
           </div>
           <div className="mt-3 pt-2 border-t border-[#23293c] flex items-center justify-between font-mono text-[11px] text-slate-400">
             <span>Demographic Gap:</span>
             <span className="text-primary font-bold">
-              {currentModelBenchmark?.baseline_disparity_pct || 6.27}% → {currentModelBenchmark?.repaired_disparity_pct || 4.40}%
+              {currentModelBenchmark?.fairness_applicable === false
+                ? 'No protected group'
+                : currentModelBenchmark?.baseline_disparity_pct !== undefined
+                ? `${currentModelBenchmark.baseline_disparity_pct}% → ${currentModelBenchmark.repaired_disparity_pct}%`
+                : '—'}
             </span>
           </div>
         </div>
@@ -206,19 +222,19 @@ export default function Dashboard() {
             <Cpu className="w-4 h-4 text-secondary" />
           </div>
           <div>
-            <div className="text-xs text-slate-300 font-medium">{currentModelBenchmark?.model_name || 'CreditApproval-AI'}</div>
+            <div className="text-xs text-slate-300 font-medium">{currentModelBenchmark?.model_name || selectedDomain}</div>
             <div className="flex items-baseline space-x-2 mt-1">
               <span className="font-mono text-2xl font-bold text-white">
-                {currentModelBenchmark?.accuracy || 73.50}%
+                {fmtNum(currentModelBenchmark?.accuracy, '%')}
               </span>
               <span className="font-mono text-[10px] text-slate-400 bg-[#191f31] px-1.5 py-0.5 rounded">
-                N={currentModelBenchmark?.sample_count || 1000}
+                N={fmtNum(currentModelBenchmark?.sample_count)}
               </span>
             </div>
           </div>
           <div className="mt-3 pt-2 border-t border-[#23293c] flex items-center justify-between font-mono text-[11px]">
-            <span className="text-slate-400">F1: {currentModelBenchmark?.f1_score || 0.8215}</span>
-            <span className="text-secondary font-bold">ROC-AUC: {currentModelBenchmark?.roc_auc || 0.7549}</span>
+            <span className="text-slate-400">F1: {fmtNum(currentModelBenchmark?.f1_score)}</span>
+            <span className="text-secondary font-bold">ROC-AUC: {fmtNum(currentModelBenchmark?.roc_auc)}</span>
           </div>
         </div>
       </section>
@@ -411,13 +427,15 @@ export default function Dashboard() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 mb-2">
-                Dynamic threshold shifting (θ_OOF = 0.4910) eliminates demographic disparity without accuracy loss.
+                {calibratedProt !== undefined
+                  ? `Validation-tuned thresholds: protected θ = ${calibratedProt.toFixed(2)}, privileged θ = ${calibratedPriv.toFixed(2)}.`
+                  : 'Group threshold calibration is not applicable to this synthetic sensor domain.'}
               </p>
 
 
               <div className="p-3 bg-[#070d1f] border border-[#23293c] rounded-lg space-y-2 font-mono">
                 <div className="flex justify-between text-xs">
-                  <span className="text-slate-400">Calibration Threshold:</span>
+                  <span className="text-slate-400">Preview Threshold:</span>
                   <span className="text-primary font-bold">{driftValue.toFixed(4)}</span>
                 </div>
                 <input
@@ -431,15 +449,21 @@ export default function Dashboard() {
                 />
                 <div className="flex justify-between text-[10px] text-slate-500">
                   <span>θ = 0.3000</span>
-                  <span className="text-primary">Optimum: 0.4910</span>
+                  <span className="text-primary">
+                    {calibratedProt !== undefined ? `OOF Prot: ${calibratedProt.toFixed(2)}` : 'Base: 0.50'}
+                  </span>
                   <span>θ = 0.7000</span>
                 </div>
               </div>
             </div>
             
             <div className="mt-3 pt-2 border-t border-[#23293c] flex items-center justify-between font-mono text-[10px]">
-              <span className="text-slate-400">Equalized Odds Delta:</span>
-              <span className="text-primary font-bold">+29.86% Parity</span>
+              <span className="text-slate-400">Test Disparity Delta:</span>
+              <span className="text-primary font-bold">
+                {currentModelBenchmark?.fairness_applicable === false
+                  ? 'N/A (Synthetic)'
+                  : fmtSignedPct(currentModelBenchmark?.disparity_reduction_pct)}
+              </span>
             </div>
           </div>
 
@@ -455,7 +479,7 @@ export default function Dashboard() {
               Live Decision Stream &amp; Audit Trail
             </h2>
             <span className="font-mono text-[10px] text-slate-400 bg-[#151b2d] border border-[#23293c] px-2 py-0.5 rounded">
-              {summary?.totalDecisions || 4592} AUDITED
+              {summary?.totalDecisions ?? '—'} AUDITED
             </span>
           </div>
 
@@ -494,7 +518,10 @@ export default function Dashboard() {
               </thead>
               <tbody className="divide-y divide-[#23293c]/60 font-sans">
                 {rawDecisions.map((dec: any) => {
-                  const conf = dec.confidenceScore !== undefined ? (dec.confidenceScore * 100).toFixed(1) + '%' : '95.2%';
+                  const conf = dec.confidenceScore !== undefined ? (dec.confidenceScore * 100).toFixed(1) + '%' : '—';
+                  const dispVal = dec.disparityReduction !== undefined && dec.disparityReduction !== null
+                    ? `${Number(dec.disparityReduction) >= 0 ? '+' : ''}${Number(dec.disparityReduction).toFixed(2)}%`
+                    : '—';
                   const isApproved = dec.status === 'APPROVED';
                   const isFlagged = dec.status === 'FLAGGED';
                   
@@ -504,8 +531,8 @@ export default function Dashboard() {
                         {(dec.id || dec._id || 'tx-001').slice(0, 8)}...
                       </td>
                       <td className="px-5 py-3">
-                        <div className="font-bold text-white text-xs">{dec.aiSystem?.name || 'CreditApproval-AI'}</div>
-                        <div className="font-mono text-[10px] text-slate-500 uppercase">{dec.aiSystem?.domain || 'FINANCE'}</div>
+                        <div className="font-bold text-white text-xs">{dec.aiSystem?.name || 'Unknown System'}</div>
+                        <div className="font-mono text-[10px] text-slate-500 uppercase">{dec.aiSystem?.domain || '—'}</div>
                       </td>
                       <td className="px-5 py-3 font-medium text-slate-200 max-w-xs truncate">
                         {dec.outputDecision}
@@ -514,7 +541,7 @@ export default function Dashboard() {
                         {conf}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs text-primary font-bold">
-                        +{dec.disparityReduction ? Number(dec.disparityReduction).toFixed(1) : '29.9'}%
+                        {dispVal}
                       </td>
                       <td className="px-5 py-3">
                         <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase tracking-wider ${
@@ -589,27 +616,27 @@ export default function Dashboard() {
               {/* 2x2 Confusion Matrix */}
               <div>
                 <h4 className="font-mono text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                  2×2 Held-Out Test Confusion Matrix (N={currentModelBenchmark?.test_sample_count || 200})
+                  2×2 Held-Out Test Confusion Matrix (N={currentModelBenchmark?.test_sample_count ?? '—'})
                 </h4>
                 <div className="grid grid-cols-2 gap-3 font-mono">
                   <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-center">
                     <span className="text-[10px] font-bold text-emerald-400 block uppercase">True Negative (TN)</span>
-                    <span className="text-2xl font-black text-white">{currentModelBenchmark?.confusion_matrix?.[0]?.[0] ?? 25}</span>
+                    <span className="text-2xl font-black text-white">{currentModelBenchmark?.confusion_matrix?.[0]?.[0] ?? '—'}</span>
                     <span className="text-[10px] text-slate-400 block mt-1">Correct Non-Fault Inferences</span>
                   </div>
                   <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-center">
                     <span className="text-[10px] font-bold text-rose-400 block uppercase">False Positive (FP)</span>
-                    <span className="text-2xl font-black text-rose-300">{currentModelBenchmark?.confusion_matrix?.[0]?.[1] ?? 35}</span>
+                    <span className="text-2xl font-black text-rose-300">{currentModelBenchmark?.confusion_matrix?.[0]?.[1] ?? '—'}</span>
                     <span className="text-[10px] text-slate-400 block mt-1">Type I False Alarms</span>
                   </div>
                   <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center">
                     <span className="text-[10px] font-bold text-amber-400 block uppercase">False Negative (FN)</span>
-                    <span className="text-2xl font-black text-amber-300">{currentModelBenchmark?.confusion_matrix?.[1]?.[0] ?? 18}</span>
+                    <span className="text-2xl font-black text-amber-300">{currentModelBenchmark?.confusion_matrix?.[1]?.[0] ?? '—'}</span>
                     <span className="text-[10px] text-slate-400 block mt-1">Type II Missed Inferences</span>
                   </div>
                   <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-center">
                     <span className="text-[10px] font-bold text-emerald-400 block uppercase">True Positive (TP)</span>
-                    <span className="text-2xl font-black text-emerald-300">{currentModelBenchmark?.confusion_matrix?.[1]?.[1] ?? 122}</span>
+                    <span className="text-2xl font-black text-emerald-300">{currentModelBenchmark?.confusion_matrix?.[1]?.[1] ?? '—'}</span>
                     <span className="text-[10px] text-slate-400 block mt-1">Correct Approved Decisions</span>
                   </div>
                 </div>
@@ -619,10 +646,14 @@ export default function Dashboard() {
               <div className="p-3.5 rounded-xl bg-[#151b2d] border border-[#23293c] text-xs font-mono text-slate-400 space-y-1">
                 <div className="flex justify-between text-white font-semibold">
                   <span>McNemar's Test Significance:</span>
-                  <span className="text-primary">p = {currentModelBenchmark?.mcnemar_p_value ?? '0.0391'} (Statistically Significant)</span>
+                  <span className={currentModelBenchmark?.is_statistically_significant ? 'text-primary' : 'text-slate-300'}>
+                    {currentModelBenchmark?.mcnemar_p_value !== null && currentModelBenchmark?.mcnemar_p_value !== undefined
+                      ? `p = ${currentModelBenchmark.mcnemar_p_value} (${currentModelBenchmark.is_statistically_significant ? 'Statistically Significant' : 'Not Statistically Significant'})`
+                      : 'N/A'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Evaluated on 80/20 stratified test split using genuine {currentModelBenchmark?.dataset_name || 'UCI Statlog German Credit'} dataset.
+                  Evaluated on 80/20 stratified test split using {currentModelBenchmark?.dataset_name || selectedDomain}.
                 </p>
               </div>
             </div>

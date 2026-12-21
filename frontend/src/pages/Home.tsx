@@ -199,23 +199,18 @@ export const Home: React.FC = () => {
                   <div className="space-y-3">
                     <div className="flex justify-between items-center pb-2 border-b border-[#23293c]">
                       <span className="text-primary font-bold flex items-center gap-2">
-                        <Zap className="w-4 h-4 text-primary fill-current" /> Layer 4: Metacognitive AutoRepair Dynamic Recalibration
+                        <Zap className="w-4 h-4 text-primary fill-current" /> Layer 4: Validation-Tuned Group Threshold Calibration
                       </span>
-                      <span className="text-primary font-bold">+29.86% Parity Restored</span>
+                      <span className="text-slate-300 font-bold">Out-of-Fold Calibration</span>
                     </div>
                     <div className="p-4 bg-[#151b2d] border border-[#23293c] rounded-xl space-y-2">
                       <div className="flex justify-between text-xs">
-                        <span className="text-slate-400">Optimal Decision Boundary:</span>
-                        <span className="text-primary font-bold font-mono">θ_OOF = 0.4910 (Equalized Odds)</span>
+                        <span className="text-slate-400">Threshold Policy:</span>
+                        <span className="text-primary font-bold font-mono">Tuned on 5-Fold OOF Validation</span>
                       </div>
-                      <div className="w-full bg-[#070d1f] h-2 rounded-full overflow-hidden">
-                        <div className="bg-gradient-to-r from-teal-400 to-primary h-full" style={{ width: '49.1%' }}></div>
-                      </div>
-                      <div className="flex justify-between text-[11px] text-slate-400 pt-1">
-                        <span>Baseline Raw Disparity: <strong className="text-rose-400">6.27%</strong></span>
-                        <span>Repaired Disparity: <strong className="text-emerald-400">4.40%</strong></span>
-                        <span>McNemar Significance: <strong className="text-secondary">p = 0.0391</strong></span>
-                      </div>
+                      <p className="text-[11px] text-slate-400 pt-1">
+                        Live decision thresholds and test-set disparity changes are reported from the empirical benchmark run inside the console without hardcoded overrides.
+                      </p>
                     </div>
                   </div>
                 )}
@@ -223,7 +218,7 @@ export const Home: React.FC = () => {
 
               {/* Box Footer Strip */}
               <div className="px-6 py-3 bg-[#070d1f] border-t border-[#23293c] flex justify-between items-center font-mono text-[11px] text-slate-400">
-                <span>Deterministic Proof: ISO-42001 &amp; EU AI Act Verified</span>
+                <span>Deterministic 4-Layer Reasoning Trace</span>
                 <Link to="/dashboard" className="text-primary hover:underline flex items-center space-x-1 font-bold">
                   <span>Enter Full Console</span>
                   <ArrowRight className="w-3 h-3" />
@@ -273,7 +268,7 @@ export const Home: React.FC = () => {
                   </p>
                 </div>
                 <div className="mt-6 pt-4 border-t border-[#23293c] text-[11px] text-secondary flex items-center space-x-1">
-                  <span>+29.86% Parity Mitigation</span>
+                  <span>Validation-Tuned Group Thresholds</span>
                 </div>
               </div>
 
